@@ -76,7 +76,7 @@ body { background: var(--ground); color: var(--ink); font-family: var(--font-bod
 #labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
 /* map labels, one style for everything (Lee, 2026-11-02): uppercase condensed, coloured by side, no box — a dark
    halo keeps them readable over the photo. Canvas-drawn labels (launch points, UAS, firing units) match it. */
-.tag { position: absolute; transform: translate(-50%, -130%); white-space: nowrap;
+.tag { position: absolute; left: 0; top: 0; transform: translate(-50%, -130%); white-space: nowrap;
   font: 700 13px var(--font-head); letter-spacing: .06em; text-transform: uppercase; padding: 0;
   text-shadow: 0 0 2px rgba(5, 8, 6, .95), 0 0 4px rgba(5, 8, 6, .9), 0 1px 2px #000; }
 .tag.op { color: var(--friend); }

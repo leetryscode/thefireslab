@@ -703,14 +703,26 @@ vec3 gradeGround(vec3 base, vec3 lit){
   const symTags = new Map();             // sprite -> div
   function symTag(s, text) { const d = document.createElement('div'); d.className = 'tag symtag'; d.textContent = text; symTagBox.appendChild(d); symTags.set(s, d); }
   const symTagV = new THREE.Vector3();
+  // One screen placement for every HTML name. translate() keeps the fractional pixel, so the name
+  // stays put on its symbol while the view moves; left/top gets snapped by the browser and shimmers.
+  function pinTag(el, x, y) {
+    let ax = '-50%', ay = '-130%';
+    if (el.classList.contains('symtag')) ay = '0';
+    else if (el.classList.contains('oplab')) ay = '-100%';
+    else if (el.classList.contains('holdtag')) { ax = '0'; ay = '-50%'; }
+    else if (el.classList.contains('rt')) ay = '-50%';
+    el.style.transform = 'translate(' + x + 'px,' + y + 'px) translate(' + ax + ',' + ay + ')';
+  }
   function symTagTick(cam, w, h) {
+    symTagBox.hidden = !showLabels;
+    if (!showLabels) return;
     const ppy = cam.projectionMatrix.elements[5] * h / 2;     // screen px per unit of sprite scale
     for (const [s, d] of symTags) {
       let o = s, vis = true; for (; o.parent; o = o.parent) if (!o.visible) vis = false;
       if (o.type !== 'Scene') { d.remove(); symTags.delete(s); continue; }
       if (vis) { s.getWorldPosition(symTagV).project(cam); vis = symTagV.z < 1 && Math.abs(symTagV.x) < 1.1 && Math.abs(symTagV.y) < 1.1; }
       d.style.display = vis ? '' : 'none';
-      if (vis) { d.style.left = ((symTagV.x + 1) / 2 * w) + 'px'; d.style.top = ((1 - symTagV.y) / 2 * h + s.scale.y * ppy * 6 / 128 + 1) + 'px'; }
+      if (vis) pinTag(d, (symTagV.x + 1) / 2 * w, (1 - symTagV.y) / 2 * h + s.scale.y * ppy * 6 / 128 + 1);
     }
   }
   const opTex = (() => {                // observation post: filled triangle with a dark centre dot
@@ -2100,7 +2112,7 @@ void main(){
   toggle('tg-eroutes', on => { if (window.__opfor) window.__opfor.showRoutes = on; });
   let friendlyOn = true;                // Display → Friendly: every friendly position — OPs, cameras, firing units, UAS launch points
   toggle('tg-sketch', on => { friendlyOn = on; groups.sketch.visible = on; labelBox.hidden = !(on && showLabels); if (window.__fires) window.__fires.unitGroup.visible = on; });
-  toggle('tg-labels', on => { showLabels = on; labelBox.hidden = !(on && groups.sketch.visible); });
+  toggle('tg-labels', on => { showLabels = on; labelBox.hidden = !(on && groups.sketch.visible); symTagBox.hidden = !on; });
 
   // ---- FIRES: instructor firing units, point-and-shoot, bursts and arcs, on one sim clock.
   // Everything that decides an outcome reads sim time and a per-mission seed, so a run can be replayed.
@@ -2519,8 +2531,9 @@ void main(){
       const tp = toLocal(m.g.e, m.g.n), L = Math.hypot(tp.x - m.G.x, tp.z - m.G.z) || 1, s = x / (m.sol.R || 1) * L;
       return out.set(m.G.x + (tp.x - m.G.x) / L * s, (m.gH + y) * ex + 3, m.G.z + (tp.z - m.G.z) / L * s);
     }
-    // ---- room (step 4, 2026-11-14): a mission's flight as plain data, for students to draw the arc and shells. The path is
-    //      thinned to about 64 points; impacts are not sent (each burst arrives on its own), so a student's copy never logs.
+    // ---- room (step 4, 2026-11-14): a mission's flight as plain data. The path is thinned to about 64 points;
+    //      impacts are not sent (each burst arrives on its own), so a student's copy never logs. The arc and the
+    //      shell markers are the instructor's god's-eye view only: a student's arc group stays hidden.
     const r2 = v => Math.round(v * 100) / 100;
     function shotOut(m) {
       const P = m.sol.pts, step = Math.max(1, Math.ceil(P.length / 64)), pts = [];
@@ -4119,7 +4132,7 @@ void main(){
       return 'Moving ' + (s / 1000).toFixed(1) + ' / ' + (g.prof.len / 1000).toFixed(1) + ' km';
     }
     function tick() {
-      const t = simT(), w = canvas.clientWidth, h = canvas.clientHeight;
+      const t = simT();
       foot.begin(); pips.begin(); placeAll(t);
       for (const g of groups) {
         const v = view.g.get(g.id); if (!v) continue;
@@ -4145,20 +4158,29 @@ void main(){
         const showSym = !!leadPos && !obs && showEnemy && showSyms;
         v.sym.visible = showSym;
         if (showSym) v.sym.position.set(leadPos.x, leadPos.y + 30, leadPos.z);
-        let showLab = showSym && !labelHidden();
-        if (showLab) { pv.copy(v.sym.position).project(camera); showLab = pv.z < 1 && Math.abs(pv.x) < 1.1 && Math.abs(pv.y) < 1.1;
-          if (showLab) { v.label.style.left = ((pv.x + 1) / 2 * w) + 'px'; v.label.style.top = ((1 - pv.y) / 2 * h - 14) + 'px'; } }
-        v.label.style.display = showLab ? '' : 'none';
       }
       foot.end(); pips.end(!obs && showEnemy && showSyms); identTick(); updateWakes(t); animFx(t);
       root.visible = showEnemy || (STUDENT && !!obs); lines.visible = !obs && showRoutes; handles.visible = !obs && showRoutes;
-      const hideTags = obs || labelHidden() || !showRoutes;
-      for (const h of holdTags) {
-        let show = !hideTags; if (show) { pv.copy(h.pos).project(camera); show = pv.z < 1 && Math.abs(pv.x) < 1.1 && Math.abs(pv.y) < 1.1; }
-        h.el.style.display = show ? '' : 'none';
-        if (show) { h.el.style.left = ((pv.x + 1) / 2 * w + 16) + 'px'; h.el.style.top = ((1 - pv.y) / 2 * h) + 'px'; }
-      }
       if (++tickN % 15 === 0) updateStatuses();
+    }
+    // Screen names, after the camera has moved for this frame. Projecting them inside tick() left them
+    // one frame behind the diamonds, so the names jittered while the god's-eye view panned or orbited.
+    function placeLabels() {
+      const w = canvas.clientWidth, h = canvas.clientHeight, names = !labelHidden();
+      for (const g of groups) {
+        const v = view.g.get(g.id); if (!v) continue;
+        let show = names && v.sym.visible;
+        if (show) { pv.copy(v.sym.position).project(camera); show = pv.z < 1 && Math.abs(pv.x) < 1.1 && Math.abs(pv.y) < 1.1;
+          if (show) pinTag(v.label, (pv.x + 1) / 2 * w, (1 - pv.y) / 2 * h - 14); }
+        v.label.style.display = show ? '' : 'none';
+      }
+      const hideHolds = !names || obs || !showRoutes;
+      for (const ht of holdTags) {
+        let show = !hideHolds;
+        if (show) { pv.copy(ht.pos).project(camera); show = pv.z < 1 && Math.abs(pv.x) < 1.1 && Math.abs(pv.y) < 1.1;
+          if (show) pinTag(ht.el, (pv.x + 1) / 2 * w + 16, (1 - pv.y) / 2 * h); }
+        ht.el.style.display = show ? '' : 'none';
+      }
     }
     let tickN = 0;
     const labelHidden = () => document.getElementById('tg-labels').getAttribute('aria-pressed') !== 'true';
@@ -4623,7 +4645,7 @@ void main(){
     });
 
     load(); refresh();
-    return { tick, farTick, onExaggeration: rebuildLines, debug: { snapshot, netState, applyNet, models: tmpl, view, lines, handles, pips: pips.obj, fxRoot, set showEnemy(v) { showEnemy = !!v; }, set showSyms(v) { showSyms = !!v; }, set showRoutes(v) { showRoutes = !!v; }, get groups() { return groups; }, VT, waterAt, toLocal, splitHere, resolve, offsetOf, doJoin, unjoin, fullRoute, get joinPick() { return joinPick; }, halt, resume, isHalted, moveTime, struck, strike, vehiclesAt, vName, struckAt, burn, fxRules: { PUFFS, PUFF_LIFE, BURN_FULL, WIND_FROM }, routePath, pathEN: g => routePath(g, fullRoute(g)).pts.map(p => ({ e: CE + p.x, n: CN - p.z })), roadRules: { ROAD_W, ROAD_REACH }, realTimeAt, newGroup, refresh, sAt, posAt, vehAt, placeAll, yld, yldDelay, yldCatchUp, root, startOf, status, select(g) { sel = g; renderList(); renderEditor(); }, setEditing } };
+    return { tick, placeLabels, farTick, onExaggeration: rebuildLines, debug: { snapshot, netState, applyNet, models: tmpl, view, lines, handles, pips: pips.obj, fxRoot, set showEnemy(v) { showEnemy = !!v; }, set showSyms(v) { showSyms = !!v; }, set showRoutes(v) { showRoutes = !!v; }, get groups() { return groups; }, VT, waterAt, toLocal, splitHere, resolve, offsetOf, doJoin, unjoin, fullRoute, get joinPick() { return joinPick; }, halt, resume, isHalted, moveTime, struck, strike, vehiclesAt, vName, struckAt, burn, fxRules: { PUFFS, PUFF_LIFE, BURN_FULL, WIND_FROM }, routePath, pathEN: g => routePath(g, fullRoute(g)).pts.map(p => ({ e: CE + p.x, n: CN - p.z })), roadRules: { ROAD_W, ROAD_REACH }, realTimeAt, newGroup, refresh, sAt, posAt, vehAt, placeAll, yld, yldDelay, yldCatchUp, root, startOf, status, select(g) { sel = g; renderList(); renderEditor(); }, setEditing } };
   })();
   window.__opfor = OPFOR.debug;
 
@@ -5045,7 +5067,7 @@ void main(){
 
   // ---- UAS: friendly loitering munitions / one-way-attack drones.
   //      Launch points come from the scenario file (data/uas.json); the instructor can add more.
-  //      Drones fly themselves (orbit or waypoints); students run the camera in pop-out feed windows.
+  //      Drones fly themselves (an orbit the operator can move); students run the camera in pop-out feed windows.
   //      Flight is stepped from the sim clock. No handoff. Impacts roll damage in the DAMAGE module.
   //      Rule (Lee): give students nothing they would not have outside the sim. The trainer never flags
   //      targets; marks are a grid, a time and the student's own note.
@@ -5084,7 +5106,7 @@ void main(){
     const TURNAROUND = 10 * 60;           // a recovered ISR leaves the In Flight list after this long
     const FEED_W = 800, FEED_H = 500, MAX_FEEDS_PER_FRAME = 4;
     const lps = [], drones = [], marks = [];
-    let nextId = 1, armed = null, routeDraft = null, rr = 0;
+    let nextId = 1, armed = null, rr = 0;
     const simT = () => FIRES.debug.simT;
     const fmt = s => { s = Math.max(0, Math.floor(s)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
     const gy = (x, z) => heightAt(x, z) * ex;
@@ -5300,8 +5322,7 @@ void main(){
         for (let i = 0; i < 72; i++) { const a = i / 72 * Math.PI * 2; pts.push(new THREE.Vector3(k.cx + Math.cos(a) * k.r, y, k.cz + Math.sin(a) * k.r)); }
         d.taskLine = polyline(pts, BLUE, true, 3);
         d.dropLine = polyline([new THREE.Vector3(k.cx, y, k.cz), new THREE.Vector3(k.cx, gy(k.cx, k.cz), k.cz)], BLUE, false, 1.5, { dashed: true, dashSize: 25, gapSize: 25, opacity: 0.8 });
-      } else if (k.kind === 'route') d.taskLine = polyline([d.pos.clone(), ...k.pts.slice(k.i).map(p => new THREE.Vector3(p.x, gy(p.x, p.z) + d.alt, p.z))], BLUE, false, 3);
-      else if (k.kind === 'gps') {
+      } else if (k.kind === 'gps') {
         const dx = k.tx - d.pos.x, dz = k.tz - d.pos.z, h = Math.hypot(dx, dz), ds = Math.min(h, diveStart(d));
         const turn = new THREE.Vector3(k.tx - dx / h * ds, d.pos.y, k.tz - dz / h * ds);
         d.taskLine = polyline([d.pos.clone(), turn, new THREE.Vector3(k.tx, gy(k.tx, k.tz), k.tz)], 0xd6b25a, false, 3);
@@ -5388,7 +5409,6 @@ void main(){
     const OPS = {
       launch:  a => { const lp = lpById(a.lp); return lp ? launch(lp, a.type, a.target || null) : null; },
       orbit:   a => { const d = droneById(a.d); if (d && d.task.kind !== 'strike') setTask(d, { kind: 'orbit', cx: a.x, cz: a.z, r: a.r || d.task.r || TYPES[d.type].r }); },
-      route:   a => { const d = droneById(a.d); if (d && a.pts && a.pts.length) setTask(d, { kind: 'route', pts: a.pts.map(p => ({ x: p.x, z: p.z })), i: 0 }); },
       alt:     a => { const d = droneById(a.d); if (d) { d.alt = a.alt; drawTask(d); draw(); } },
       radius:  a => { const d = droneById(a.d); if (d && d.task.kind === 'orbit') { d.task.r = a.r; drawTask(d); } },
       strike:  a => { const d = droneById(a.d); if (d) commitStrike(d); },
@@ -5405,9 +5425,10 @@ void main(){
     const ctl = new Map();
     const flier = d => ctl.get(d.id) || null;
     const mine = d => !NET.room || flier(d) === NET.cs || (NET.host && !flier(d));
-    const ORDERS = new Set(['orbit', 'route', 'alt', 'radius', 'strike', 'waveoff', 'recover']);
+    const ORDERS = new Set(['orbit', 'alt', 'radius', 'strike', 'waveoff', 'recover']);
     // run a command for callsign `by` (the host's own, or one a student sent); orders need control of that drone
     function runCmd(op, a, by) {
+      if (!OPS[op]) return null;
       a = Object.assign({}, a, { by });
       if (ORDERS.has(op)) {
         const d = droneById(a.d); if (!d) return null;
@@ -5570,17 +5591,12 @@ void main(){
         const wantY = gy(d.pos.x, d.pos.z) + (h < 1500 ? Math.max(5, h * 0.25) : d.alt);
         d.pos.y += clamp(wantY - d.pos.y, -8 * dt, 8 * dt); return;
       } else {
+        if (k.kind !== 'orbit') { setTask(d, { kind: 'orbit', cx: d.pos.x, cz: d.pos.z, r: T.r }); return step(d, dt); }
         let tx, tz, spd = T.speed;
-        if (k.kind === 'route') {
-          const w = k.pts[k.i];
-          if (Math.hypot(w.x - d.pos.x, w.z - d.pos.z) < 80) { k.i++; if (k.i >= k.pts.length) { d.task = { kind: 'orbit', cx: w.x, cz: w.z, r: T.r }; drawTask(d); draw(); return step(d, dt); } }
-          tx = k.pts[k.i].x; tz = k.pts[k.i].z;
-        } else {
-          const ox = d.pos.x - k.cx, oz = d.pos.z - k.cz, D = Math.hypot(ox, oz);
-          if (D > k.r * 1.5) { tx = k.cx; tz = k.cz; }
-          else { const th = Math.atan2(oz, ox) + 0.45; tx = k.cx + Math.cos(th) * k.r; tz = k.cz + Math.sin(th) * k.r; }
-          if (D <= k.r * 1.3) spd = T.loiter || T.speed;          // on station: slow to max-endurance speed
-        }
+        const ox = d.pos.x - k.cx, oz = d.pos.z - k.cz, D = Math.hypot(ox, oz);
+        if (D > k.r * 1.5) { tx = k.cx; tz = k.cz; }
+        else { const th = Math.atan2(oz, ox) + 0.45; tx = k.cx + Math.cos(th) * k.r; tz = k.cz + Math.sin(th) * k.r; }
+        if (D <= k.r * 1.3) spd = T.loiter || T.speed;          // on station: slow to max-endurance speed
         steer(d, tx, tz, dt, spd);
       }
       const wantY = gy(d.pos.x, d.pos.z) + d.alt; d.pos.y += clamp(wantY - d.pos.y, -8 * dt, 8 * dt);
@@ -5670,7 +5686,7 @@ void main(){
         if (d.state !== 'fly') continue;
         d.obj.position.copy(d.pos); d.obj.rotation.set(d.pitch, d.hdg, 0, 'YXZ');
         d.sym.position.set(d.pos.x, d.pos.y + 25, d.pos.z); d.sym.visible = !obs;
-        if ((d.task.kind === 'gps' || d.task.kind === 'recover' || d.task.kind === 'route') && uiTick % 10 === 0) drawTask(d);
+        if ((d.task.kind === 'gps' || d.task.kind === 'recover') && uiTick % 10 === 0) drawTask(d);
         if (!TYPES[d.type].cam) continue;           // LUCAS: no camera, no footprint
         updateCam(d);
         const pts = [];
@@ -6135,7 +6151,7 @@ void main(){
         const T = TYPES[d.type], row = document.createElement('div'); row.className = 'drow' + (d.state !== 'fly' ? ' dead' : '');
         const k = d.task;
         const st = d.state === 'falling' ? 'Going down' : d.state === 'dead' ? (d.why.startsWith('impact') ? 'Expended' : 'Lost') : d.state === 'landed' ? 'Recovered' :
-          k.kind === 'strike' ? 'Terminal' : k.kind === 'gps' ? 'Inbound' : k.kind === 'recover' ? 'Returning' : k.kind === 'route' ? 'Route ' + (k.i + 1) + '/' + k.pts.length : 'Orbit ' + k.r + ' m';
+          k.kind === 'strike' ? 'Terminal' : k.kind === 'gps' ? 'Inbound' : k.kind === 'recover' ? 'Returning' : 'Orbit ' + k.r + ' m';
         const nm = document.createElement('div'); nm.className = 'dn';
         nm.innerHTML = '<span></span><span class="ug"></span>'; nm.firstChild.textContent = d.name + '  ' + st;
         nm.lastChild.textContent = d.state === 'landed' ? 'ready in ' + fmt(TURNAROUND - (simT() - d.landedAt)) : d.state !== 'fly' ? d.why :
@@ -6155,9 +6171,7 @@ void main(){
           else if (f ? NET.host : NET.client) bar.appendChild(btn('Take control', 'Fly this UAS: its orders and camera become yours', () => cmd('take', { d: d.id })));
         }
         if (d.state === 'fly' && !T.gps && k.kind !== 'strike' && mine(d)) {
-          bar.appendChild(btn('Orbit', 'Click the map: orbit there', () => { armed = { kind: 'orbit', d }; msg('uas-dmsg', 'Click the map where ' + d.name + ' should orbit. Esc cancels.', 'arm'); }));
-          bar.appendChild(btn('Route', 'Click the map for each waypoint; Enter or Done to finish', () => { armed = { kind: 'route', d }; routeDraft = []; msg('uas-dmsg', 'Click waypoints for ' + d.name + ', then press Done or Enter. Esc cancels.', 'arm'); draw(); }));
-          if (armed && armed.kind === 'route' && armed.d === d) bar.appendChild(btn('Done', '', finishRoute));
+          bar.appendChild(btn('Set orbit', 'Click the map. The UAS flies there and orbits. Set it again to move the orbit.', () => { armed = { kind: 'orbit', d }; msg('uas-dmsg', 'Click the map where ' + d.name + ' should orbit. Esc cancels.', 'arm'); }));
           bar.appendChild(sel('Height above ground', [500, 1000, 2000, 3000, 5000, 8000], ft(d.alt), v => cmd('alt', { d: d.id, alt: v * FT }), v => v.toLocaleString('en-US') + ' ft'));
           if (k.kind === 'orbit') bar.appendChild(sel('Orbit radius', [250, 400, 700, 1000, 1500, 2500], k.r, v => cmd('radius', { d: d.id, r: v }), v => 'r ' + v));
           if (T.recover && k.kind !== 'recover') { const b = btn('Recover', d.lp ? 'Fly back to ' + d.lp.name + ' and land' : 'No ' + FAMS[T.fam] + ' launch point to recover to', () => cmd('recover', { d: d.id })); b.disabled = !d.lp; bar.appendChild(b); }
@@ -6179,32 +6193,31 @@ void main(){
         M.appendChild(row);
       }
     }
-    let draftLine = null;
-    function finishRoute() {
-      if (!armed || armed.kind !== 'route') return;
-      const d = armed.d; armed = null;
-      if (routeDraft && routeDraft.length) cmd('route', { d: d.id, pts: routeDraft });
-      dropObj(draftLine); draftLine = null; routeDraft = null; msg('uas-dmsg', ''); draw();
-    }
-
     // ---- map clicks (a click, not the end of a drag); typing in panel inputs must not trip Enter/Esc
-    let down = null;
-    canvas.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY }; });
+    // Left-drag pans the map, and OrbitControls starts that pan on a few pixels of movement, which used to
+    // throw the click away. While a click will place an orbit or a launch point, the pan waits.
+    let down = null, placeHold = false;
+    canvas.addEventListener('pointerdown', e => {
+      if (!armed || obs || e.button !== 0) return;
+      down = { x: e.clientX, y: e.clientY };
+      placeHold = true; controls.enabled = false;
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+      e.stopImmediatePropagation(); e.preventDefault();
+    }, true);
+    const releasePlace = () => { if (!placeHold) return; placeHold = false; if (!obs) controls.enabled = true; };
+    addEventListener('pointerup', releasePlace, true);
+    addEventListener('pointercancel', () => { releasePlace(); down = null; }, true);
+    canvas.addEventListener('pointerdown', e => { if (!placeHold) down = { x: e.clientX, y: e.clientY }; });
     canvas.addEventListener('pointerup', e => {
       if (!down || obs || !armed) { down = null; return; }
-      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y); down = null; if (moved > 5) return;
+      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y); down = null; if (moved > 14) return;
       const p = pick(e.clientX, e.clientY); if (!p) return;
       if (armed.kind === 'lp') { addLP(armed.fam, p.x, p.z); armed = null; msg('uas-msg', 'Placed.'); }
       else if (armed.kind === 'orbit') { const d = armed.d; armed = null; cmd('orbit', { d: d.id, x: p.x, z: p.z }); msg('uas-dmsg', d.name + ' orbiting ' + gridAt(p.x, p.z) + '.'); }
-      else if (armed.kind === 'route') {
-        routeDraft.push({ x: p.x, z: p.z }); dropObj(draftLine);
-        draftLine = polyline([armed.d.pos.clone(), ...routeDraft.map(q => new THREE.Vector3(q.x, gy(q.x, q.z) + 6, q.z))], 0xd6b25a, false);
-      }
     });
     addEventListener('keydown', e => {
       if (!armed) return;
-      if (e.key === 'Enter' && armed.kind === 'route') finishRoute();
-      if (e.key === 'Escape') { armed = null; routeDraft = null; dropObj(draftLine); draftLine = null; msg('uas-msg', ''); msg('uas-dmsg', 'Cancelled.'); draw(); }
+      if (e.key === 'Escape') { armed = null; msg('uas-msg', ''); msg('uas-dmsg', 'Cancelled.'); draw(); }
     });
     addEventListener('beforeunload', () => { for (const d of drones) if (d.feed && !d.feed.closed) d.feed.close(); });
     draw();
@@ -7110,16 +7123,19 @@ void main(){
   })();
   window.__session = SESSION;
 
-  // ---- student screen: on the map (not at an OP, not in a feed) hide the enemy, civilians, bursts, smoke and fire, and
-  //      trajectories for the one main render, then put them back. Feeds render first with their own rules, so they still see it all.
+  // ---- student screen: on the map (not at an OP, not in a feed) hide the enemy, civilians, bursts, smoke and fire
+  //      for the one main render, then put them back. Feeds render first with their own rules, so they still see the
+  //      ground and the vehicles. The trajectory arc is never part of this: it is god's-eye truth, hidden for the
+  //      whole student session, on the map and at an OP.
   function studentVeil() {
-    const list = [OPFOR.debug.root, OPFOR.debug.pips, OPFOR.debug.lines, OPFOR.debug.handles, OPFOR.debug.fxRoot, CIV.debug.grp, FIRES.debug.fxGroup, FIRES.debug.arcGroup];
+    const list = [OPFOR.debug.root, OPFOR.debug.pips, OPFOR.debug.lines, OPFOR.debug.handles, OPFOR.debug.fxRoot, CIV.debug.grp, FIRES.debug.fxGroup];
     const out = []; for (const o of list) if (o) { out.push([o, o.visible]); o.visible = false; }
     return out;
   }
   if (STUDENT) {
     document.getElementById('vw-map').click();               // the student's main view is the 2D map
     window.__opfor.showEnemy = false; window.__opfor.showRoutes = false;
+    FIRES.debug.arcGroup.visible = false;                    // the arc and the shell markers stay off, including at an OP
   }
   let lastFrameStart = performance.now();
   // ---- MAP GRID LABELS (Lee, 2026-11-11): in the 2D Map view the 1 km grid is numbered in the margins like a printed
@@ -7191,16 +7207,20 @@ void main(){
     });
     if (veiled) for (const [o, v] of veiled) o.visible = v;
     BOOT.frame(now - lastFrameStart); PERF.frame(now - lastFrameStart); lastFrameStart = now; lastFrameAt = performance.now();
-    PERF.time('labels', () => { MAPGRID.tick(); symTagTick(camera, canvas.clientWidth, canvas.clientHeight); });
-    if (!labelBox.hidden) {
-      const w = canvas.clientWidth, h = canvas.clientHeight;
-      for (const t of tags) {
-        v.copy(t.v).project(camera);
-        const show = v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1;
-        t.d.style.display = show ? '' : 'none';
-        if (show) { t.d.style.left = ((v.x + 1) / 2 * w) + 'px'; t.d.style.top = ((1 - v.y) / 2 * h) + 'px'; }
+    PERF.time('labels', () => {
+      MAPGRID.tick();
+      OPFOR.placeLabels();
+      symTagTick(camera, canvas.clientWidth, canvas.clientHeight);
+      if (!labelBox.hidden) {
+        const w = canvas.clientWidth, h = canvas.clientHeight;
+        for (const t of tags) {
+          v.copy(t.v).project(camera);
+          const show = v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1;
+          t.d.style.display = show ? '' : 'none';
+          if (show) pinTag(t.d, (v.x + 1) / 2 * w, (1 - v.y) / 2 * h);
+        }
       }
-    }
+    });
     PERF.end();
     if (!once) requestAnimationFrame(loop);
     // testing aid: window.__frame() runs one frame by hand (a page in a hidden window gets no animation frames)

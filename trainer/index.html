@@ -60,7 +60,7 @@
   <!-- Layout A (Lee, 2026-11-10): the common toggles up top at full weight, the rest folded under More. Tabled for later refinement. -->
   <div class="win-b">
     <div class="lbl">On the map</div>
-    <div class="row dmain"><button id="tg-enemy" class="instr-only" aria-pressed="true">Enemy</button><button id="tg-esym" class="instr-only" aria-pressed="true" title="Enemy diamonds, vehicle pips and group names. Off: only the vehicles themselves show, so you must find them">Enemy symbols</button><button id="tg-eroutes" class="instr-only" aria-pressed="true">Enemy routes</button><button id="tg-sketch" aria-pressed="true" title="All friendly positions: OPs, cameras, firing units and UAS launch points">Friendly</button><button id="tg-u-sym" aria-pressed="true" title="UAS symbols">UAS</button><button id="tg-labels" aria-pressed="true">Labels</button><button id="tg-grid" aria-pressed="true">1 km grid</button></div>
+    <div class="row dmain"><button id="tg-enemy" class="instr-only" aria-pressed="true">Enemy</button><button id="tg-esym" class="instr-only" aria-pressed="true" title="Enemy diamonds, vehicle pips and group names. Off: only the vehicles themselves show, so you must find them">Enemy symbols</button><button id="tg-eroutes" class="instr-only" aria-pressed="true">Enemy routes</button><button id="tg-sketch" aria-pressed="true" title="All friendly positions: OPs, cameras, firing units and UAS launch points">Friendly</button><button id="tg-u-sym" aria-pressed="true" title="UAS symbols">UAS</button><button id="tg-labels" aria-pressed="true" title="Names on the map. Off: symbols stay, names go.">Labels</button><button id="tg-grid" aria-pressed="true">1 km grid</button></div>
     <div class="lbl instr-only">Civilians</div>
     <div class="row instr-only"><span class="seg" role="group" aria-label="Civilians"><button id="cv-off" aria-pressed="false">Off</button><button id="cv-sparse" aria-pressed="false">Sparse</button><button id="cv-normal" aria-pressed="true">Normal</button><button id="cv-rush" aria-pressed="false">Rush hour</button></span></div>
     <div class="dmore">
@@ -74,7 +74,7 @@
       </div></details>
       <details><summary>UAS detail</summary><div class="dfold">
         <div class="row"><span class="lbl">Marks</span><button id="tg-u-marks" aria-pressed="true">Marks</button></div>
-        <div class="row"><span class="lbl">Paths</span><button id="tg-u-orbit" aria-pressed="true" title="Orbit circles and their centre drop lines">Orbits</button><button id="tg-u-route" aria-pressed="true" title="Waypoint routes, return-to-base and LUCAS flight paths">Routes</button></div>
+        <div class="row"><span class="lbl">Paths</span><button id="tg-u-orbit" aria-pressed="true" title="Orbit circles and their centre drop lines">Orbits</button><button id="tg-u-route" aria-pressed="true" title="Return-to-base and LUCAS flight paths">Routes</button></div>
         <div class="row"><span class="lbl">Sensor</span><button id="tg-u-fov" aria-pressed="true" title="Camera footprint on the ground">FOV</button><button id="tg-u-spi" aria-pressed="true" title="Dashed line from the UAS to the point under its crosshair">Sensor line</button><button id="tg-u-scan" aria-pressed="true" title="Area a camera in Scan mode sweeps">Scan area</button></div>
       </div></details>
       <details class="instr-only"><summary>Artillery</summary><div class="dfold">
@@ -271,7 +271,7 @@
 <script src="vendor/OrbitControls.js"></script>
 <script src="vendor/GLTFLoader.js"></script>
 <script src="vendor/fatlines.js"></script>
-<script src="js/trainer.js?v=2026-11-21e"></script>
+<script src="js/trainer.js?v=2026-11-29b"></script>
 <script>
   window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
 </script>
