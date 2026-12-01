@@ -441,11 +441,28 @@ a.tb-name:hover { color: var(--brass); }
    Exercise controls and anything that gives the enemy away are marked class="instr-only" in index.html. */
 .role-student .instr-only { display: none !important; }
 .role-student .tb-name::after { content: ' · Student'; color: var(--brass); }
-/* Room badge in the banner (multiplayer step 2): host = brass, student ok = green, paused or lost contact = amber */
+/* Room badge in the banner (multiplayer step 2): host = brass, student ok = green, paused or lost contact = amber.
+   The host's count opens a list of who is in the room (callsigns), so a join or a drop is visible without the tooltip. */
+#room-slot { position: relative; z-index: 2; flex: 0 0 auto; display: flex; align-items: center; }
+#room-slot[hidden] { display: none; }
 #room-badge { font: 600 11px/1 var(--font-mono, ui-monospace, monospace); letter-spacing: .04em; padding: 4px 8px; border-radius: 4px;
   border: 1px solid var(--brass); color: var(--brass); white-space: nowrap; }
 #room-badge.ok { border-color: #6fbf73; color: #8fd493; }
 #room-badge.paused, #room-badge.lost { border-color: #e0a040; color: #f0b860; }
+#room-badge.host { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+#room-badge.host:hover { background: rgba(214, 178, 90, .12); }
+#room-badge.host:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+#room-badge.host::after { content: ""; width: 0; height: 0; border-left: 3.5px solid transparent; border-right: 3.5px solid transparent;
+  border-top: 4px solid currentColor; opacity: .85; }
+#room-badge.host[aria-expanded="true"]::after { border-top: none; border-bottom: 4px solid currentColor; }
+#room-who { position: absolute; top: calc(100% + 6px); left: 0; min-width: 168px; max-width: min(260px, calc(100vw - 24px));
+  max-height: min(320px, 50vh); overflow: auto; background: rgba(18, 22, 16, 0.96); border: 1px solid var(--brass);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.5); padding: 6px 0 4px; }
+#room-who[hidden] { display: none; }
+#room-who .rw-h { margin: 0; padding: 2px 12px 4px; font: 600 11px var(--font-head); letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+#room-who ul { list-style: none; margin: 0; padding: 0; }
+#room-who li { padding: 3px 12px; font: 600 14px var(--font-head); letter-spacing: .06em; text-transform: uppercase; color: var(--ink); white-space: nowrap; }
+#room-who li.empty { font: 400 13px var(--font-body); letter-spacing: 0; text-transform: none; color: var(--dim); white-space: normal; }
 .ug.ctl { flex-basis: 100%; }
 
 /* ---- Welcome screen and live sessions (2026-11-13). Start Simulation is the big default; Host / Join beside it. */

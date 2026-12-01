@@ -6933,13 +6933,63 @@ void main(){
     const send = (type, o) => link.post(Object.assign({ type, from: me, cs: NET.cs }, o || {}));
     const timers = [], every = (f, ms) => timers.push(PULSE.every(f, ms));   // PULSE: keeps time in a hidden tab
     const F = FIRES.debug, O = OPFOR.debug, badge = document.getElementById('room-badge');
-    const say = (text, cls, title) => { badge.hidden = false; badge.textContent = text; badge.className = cls || ''; badge.title = title || ''; };
+    const slot = document.getElementById('room-slot'), whoBox = document.getElementById('room-who'), whoList = document.getElementById('room-who-list');
+    let rosterOpen = false;
+    // Host only: the count in the banner opens into the callsigns currently connected. Students keep a plain status line.
+    const paintWho = who => {
+      whoList.textContent = '';
+      const list = who || [], tally = new Map();
+      for (const cs of list) tally.set(cs, (tally.get(cs) || 0) + 1);
+      if (!tally.size) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = 'No one has joined yet.'; whoList.appendChild(li); return; }
+      for (const [cs, n] of [...tally.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true, sensitivity: 'base' }))) {
+        const li = document.createElement('li'); li.textContent = n > 1 ? cs + ' ×' + n : cs; whoList.appendChild(li);
+      }
+    };
+    const setRosterOpen = on => {
+      rosterOpen = !!on && badge.classList.contains('host');
+      whoBox.hidden = !rosterOpen;
+      if (!badge.classList.contains('host')) return;
+      badge.setAttribute('aria-expanded', rosterOpen ? 'true' : 'false');
+      badge.title = rosterOpen ? 'Hide who is in the session' : 'Show who is in the session';
+    };
+    const onBadgeClick = () => { if (badge.classList.contains('host')) setRosterOpen(!rosterOpen); };
+    const onBadgeKey = e => {
+      if (!badge.classList.contains('host')) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setRosterOpen(!rosterOpen); }
+      else if (e.key === 'Escape' && rosterOpen) { e.preventDefault(); setRosterOpen(false); }
+    };
+    const onDocPointer = e => { if (rosterOpen && !slot.contains(e.target)) setRosterOpen(false); };
+    const onDocKey = e => {
+      if (e.key !== 'Escape' || !rosterOpen) return;
+      setRosterOpen(false); e.preventDefault(); e.stopPropagation();   // first Escape only closes the list
+    };
+    badge.addEventListener('click', onBadgeClick);
+    badge.addEventListener('keydown', onBadgeKey);
+    document.addEventListener('pointerdown', onDocPointer);
+    document.addEventListener('keydown', onDocKey, true);
+    const say = (text, cls, title) => {
+      slot.hidden = false; badge.hidden = false; badge.textContent = text; badge.className = cls || '';
+      if (cls === 'host') {
+        badge.setAttribute('role', 'button'); badge.tabIndex = 0; badge.setAttribute('aria-controls', 'room-who');
+        setRosterOpen(rosterOpen);
+      } else {
+        rosterOpen = false; whoBox.hidden = true;
+        badge.setAttribute('role', 'status'); badge.removeAttribute('tabindex');
+        badge.removeAttribute('aria-controls'); badge.removeAttribute('aria-expanded');
+        badge.title = title || '';
+      }
+    };
     const struckList = () => [...O.struck].map(([k, w]) => { const [g, i] = k.split(':').map(Number); return { g, i, t: w.t, cause: w.cause }; });
     const onUnload = () => send(NET.host ? 'hostbye' : 'bye');
     addEventListener('beforeunload', onUnload);
     function stop() {
       onUnload(); link.close(); for (const off of timers) off();
       removeEventListener('beforeunload', onUnload);
+      badge.removeEventListener('click', onBadgeClick);
+      badge.removeEventListener('keydown', onBadgeKey);
+      document.removeEventListener('pointerdown', onDocPointer);
+      document.removeEventListener('keydown', onDocKey, true);
+      rosterOpen = false; whoBox.hidden = true; slot.hidden = true;
       NET.emit = () => {}; badge.hidden = true;
       if (NET.host) { NET.room = null; NET.host = false; }
       ROOM = null; window.__room = null; CHAT.room(false);
@@ -6947,7 +6997,8 @@ void main(){
     if (NET.host) {
       const students = new Map();                 // tab id -> { cs, seen }
       const roster = () => { const n = students.size, who = [...students.values()].map(s => s.cs);
-        say('Session ' + code + ' · ' + n + ' student' + (n === 1 ? '' : 's'), 'host', who.length ? 'In the session: ' + who.join(', ') : 'Nobody has joined yet');
+        paintWho(who);
+        say('Session ' + code + ' · ' + n + ' student' + (n === 1 ? '' : 's'), 'host');
         roomHooks.roster(who, pin); };
       const dmg = () => ({ opfor: struckList(), civ: CIV.hits() });
       const full = to => send('full', { to, opfor: O.netState(), units: F.unitList(), civ: CIV.debug.level, clock: { t: F.simT, speed: F.speed }, dmg: dmg(), uas: UAS.netState(), chat: CHAT.lines, ops: SKETCH.ops });

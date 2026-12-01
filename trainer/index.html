@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Kill Chain Simulator — Fires Lab</title>
-<link rel="stylesheet" href="css/trainer.css?v=2026-11-20g">
+<link rel="stylesheet" href="css/trainer.css?v=2026-12-01a">
 </head>
 <body>
 <canvas id="view" aria-label="3D terrain of Island Urban Terrain with the scenario sketch"></canvas>
@@ -34,7 +34,13 @@
 
 <header id="topbar" aria-label="Exercise control">
   <a class="tb-name" href="../index.html" title="Back to The Fires Lab home">Fires Lab</a>
-  <span id="room-badge" hidden role="status" aria-live="polite"></span>
+  <div id="room-slot" hidden>
+    <span id="room-badge" role="status" aria-live="polite"></span>
+    <div id="room-who" hidden>
+      <p class="rw-h">In the session</p>
+      <ul id="room-who-list"></ul>
+    </div>
+  </div>
   <div class="tb-clock" role="group" aria-label="Clock">
     <button id="ck-play" class="tb-play instr-only" aria-pressed="true" aria-label="Pause">Pause</button>
     <span class="seg instr-only"><button id="ck-1" aria-pressed="true">1×</button><button id="ck-5" aria-pressed="false">5×</button><button id="ck-10" aria-pressed="false">10×</button></span>
@@ -271,7 +277,7 @@
 <script src="vendor/OrbitControls.js"></script>
 <script src="vendor/GLTFLoader.js"></script>
 <script src="vendor/fatlines.js"></script>
-<script src="js/trainer.js?v=2026-11-29b"></script>
+<script src="js/trainer.js?v=2026-12-01a"></script>
 <script>
   window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
 </script>
