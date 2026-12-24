@@ -430,7 +430,7 @@ a.tb-name:hover { color: var(--brass); }
 #perf-x { position: absolute; top: 4px; right: 4px; pointer-events: auto; }   /* the panel lets clicks through to the map; only the X takes them */
 
 /* lite (demo) mode notice on phones and tablets */
-#lite-note { position: fixed; z-index: 50; left: 50%; top: calc(var(--tb-h, 56px) + 12px); transform: translateX(-50%); width: min(420px, calc(100% - 24px));
+#lite-note { position: fixed; z-index: 50; left: 50%; top: calc(var(--tb-h, 56px) + 12px); transform: translateX(-50%); box-sizing: border-box; width: min(420px, calc(100% - 24px));
   background: rgba(18, 22, 16, 0.92); border: 1px solid var(--brass); border-radius: 6px; padding: 10px 14px; color: var(--ink);
   font: 14px/1.45 var(--font-body); box-shadow: 0 8px 24px rgba(0, 0, 0, .45); cursor: pointer; }
 #lite-note b { color: var(--brass); font-family: var(--font-head); letter-spacing: .04em; font-size: 15px; }
@@ -532,6 +532,16 @@ a.tb-name:hover { color: var(--brass); }
 /* standing at a walking OP on a touch screen: only the right stick shows, and it walks */
 #qsticks.walk .qstick[data-x="t"] { visibility: hidden; }
 
+/* Keep the moving scene out of the backdrop filter on phones and tablets. */
+.lite { --panel: #151a13; }
+.lite #topbar, .lite .win, .lite #logbook, .lite #welcome,
+.lite #rules-btn, .lite #log-btn, .lite #chat-btn { backdrop-filter: none; }
+.lite #topbar { background: #0e120d; }
+.lite #logbook { background: var(--panel); }
+.lite #br-dock button:not(.unread) { background: rgba(14, 18, 13, .92); opacity: 1; }
+.lite .tb-tools button[aria-pressed="true"], .lite .seg button[aria-pressed="true"],
+.lite .dmain button[aria-pressed="true"] { background: #423820; color: #ffe094; }
+
 /* ===== Phones (2026-11-18). Touch screens only, so the laptop layout is untouched. =====
    Bigger targets, a compact top bar with the panel buttons on one scrolling row, panels as a sheet from the bottom
    (one at a time, see SHEET in trainer.js), and a slimmer OP bar. */
@@ -545,17 +555,21 @@ a.tb-name:hover { color: var(--brass); }
   .dmain button { padding: 8px 12px; }
 
   /* top bar: name, badge and clock on one line; the timeline; then every panel button on one row that scrolls sideways */
-  #topbar { gap: 6px 8px; padding-top: calc(6px + env(safe-area-inset-top, 0px)); padding-bottom: 6px; }
+  #topbar { gap: 6px 8px; padding: calc(6px + env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) 6px max(8px, env(safe-area-inset-left, 0px)); }
   .tb-name { font-size: 14px; }
   .tb-clock { gap: 6px; flex-wrap: nowrap; }
   .tb-clock button { min-height: 34px; padding: 4px 9px; }
   .tb-play { min-width: 58px; }
   #clock { font-size: 15px; min-width: 0; }
   .tb-timeline { flex: 1 1 140px; height: 24px; }   /* beside the clock when it fits (students), else its own line */
-  .tb-right { flex: 1 1 100%; margin-left: 0; flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; gap: 6px; }
-  .tb-right::-webkit-scrollbar { display: none; }
+  .tb-right { flex: 1 1 100%; min-width: 0; margin-left: 0; flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain;
+    scrollbar-width: thin; scrollbar-color: var(--brass) transparent; gap: 4px; }
+  #host-btn span { display: none; }
+  .tb-right button { font: 600 15px var(--font-head); min-width: 38px; padding-inline: 5px; }
   .tb-right > *, .tb-tools button { flex: 0 0 auto; }
-  .tb-tools { flex-wrap: nowrap; }
+  .tb-tools { flex-wrap: nowrap; gap: 4px; }
+  /* Even the first sheet (z=11) must cover the dock, including its hit targets. */
+  #br-dock { z-index: 9; }
 
   /* the OP bar: full width under the top bar, left to right */
   #obsbar { left: max(8px, env(safe-area-inset-left, 0px)); right: max(8px, env(safe-area-inset-right, 0px)); top: calc(var(--tb-h, 56px) + 6px);

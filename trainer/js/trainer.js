@@ -178,6 +178,7 @@
   const LITE = (() => { const q = new URLSearchParams(location.search).get('lite'); if (q === '1') return true; if (q === '0') return false;
     return /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)); })();
   window.__lite = LITE;
+  document.body.classList.toggle('lite', LITE);
   // ---- role (multiplayer plan, Trainer/notes/trainer-multiplayer.md, Lee 2026-11-11). ?role=student shows the student screen
   //      (until rooms exist this is the only way in): the 2D map, OPs, UAS, Display basics, Rules, clock. No god's-eye 3D view,
   //      no Play/Pause or speed, no Scenario, Fires or OPFOR panels, and nothing on the map that gives the enemy away
@@ -7136,7 +7137,14 @@ void main(){
     let retries = 0;
 
     // ---- hosting
-    function syncBtn() { hostBtn.textContent = NET.host ? 'Live Session' : 'Host Multiplayer Session'; hostBtn.title = NET.host ? 'Session code, join link and who has joined' : 'Open a multiplayer session: others join your battlefield with a code'; }
+    function syncBtn() {
+      const short = NET.host ? 'Live' : 'Host';
+      const suffix = document.createElement('span');
+      suffix.textContent = NET.host ? ' Session' : ' Multiplayer Session';
+      hostBtn.replaceChildren(short, suffix);
+      hostBtn.setAttribute('aria-label', short + suffix.textContent);
+      hostBtn.title = NET.host ? 'Session code, join link and who has joined' : 'Open a multiplayer session: others join your battlefield with a code';
+    }
     function hostSession(code) {
       if (STUDENT || ROOM) return;
       NET.room = code; NET.host = true; NET.cs = NET.cs || 'INSTRUCTOR';
