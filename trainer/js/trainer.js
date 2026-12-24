@@ -361,8 +361,9 @@ vec3 waveNormal(vec2 q, float px){
     float f = 1.0 - smoothstep(0.2, 0.4, px / L), a = dot(d, q) * k - w * t + ph; a -= 6.2832 * floor(a / 6.2832); \
     g += d * (s * f * cos(a)); }   /* angle wrapped to 0-2pi first: cos of thousands of radians is coarse on Direct3D */
   // (dx, dy) is the way the crests travel in world x/z: +x east, +z south, so negative dy runs north-east onto the beaches
-  WAVE(0.8, -0.6, 60.0, 0.09) WAVE(0.55, -0.85, 31.0, 0.09) WAVE(0.97, -0.25, 18.0, 0.08)
-  WAVE(0.4, -0.92, 11.0, 0.07) WAVE(0.92, 0.15, 7.0, 0.06) WAVE(0.7, -0.72, 4.3, 0.05)
+  // Keep the long swells subtle: these are the last waves left at island scale.
+  WAVE(0.8, -0.6, 60.0, 0.019) WAVE(0.18, -0.98, 39.0, 0.024) WAVE(0.97, -0.25, 22.0, 0.031)
+  WAVE(0.4, -0.92, 11.0, 0.039) WAVE(0.92, 0.15, 7.0, 0.035) WAVE(0.7, -0.72, 4.3, 0.033)
   return normalize(vec3(-g.x, 1.0, -g.y));
 }
 float wPx;   // metres of water per screen pixel; set first thing in main, outside the land/water branch
@@ -376,13 +377,14 @@ vec3 waterShade(vec3 base, vec3 P, float foam){
   vec3 sky = mix(uHz, uZn, pow(clamp(r.y, 0.0, 1.0), 0.25));
   vec3 ns = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.6));               // smoother normal for the reflection strength
   float F = 0.02 + 0.98 * pow(1.0 - max(dot(ns, V), 0.0), 5.0);
-  base *= 1.0 + 1.4 * (dot(n, uSun) - uSun.y);                          // ripples catch the light a little
-  vec3 c = mix(base, sky, clamp(F, 0.0, 1.0) * 0.24);
+  base *= 1.0 + 1.05 * (dot(n, uSun) - uSun.y);
+  vec3 c = mix(base, sky, clamp(F, 0.0, 1.0) * 0.21);
+  // A broad, faint glint reads as light on the sea rather than alternating white stripes.
   float sp = max(dot(r, uSun), 0.0);
-  c += vec3(1.0, 0.96, 0.88) * (pow(sp, 200.0) * 2.5 + pow(sp, 40.0) * 0.22);
+  c += vec3(1.0, 0.96, 0.88) * (pow(sp, 160.0) * 0.32 + pow(sp, 32.0) * 0.055);
   if (foam < 0.004) return c;                                           // away from the shore: no foam, so no noise to work out
   float fb = foam * (0.55 + 0.45 * sin(uTime * 0.9 + wnoise(q * 0.05) * 9.0)) * (0.6 + 0.4 * wnoise(q * 0.3 + uTime * 0.2));
-  return mix(c, vec3(0.86, 0.9, 0.92), clamp(fb, 0.0, 1.0) * 0.75);
+  return mix(c, vec3(0.78, 0.87, 0.89), clamp(fb, 0.0, 1.0) * 0.38);
 }
 `;
   const WATER_MAIN = 'void main() {\n  wPx = max(length(fwidth(vWW.xz)), 0.01);';
