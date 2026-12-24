@@ -76,12 +76,11 @@ body { background: var(--ground); color: var(--ink); font-family: var(--font-bod
 #labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
 /* map labels, one style for everything (Lee, 2026-11-02): uppercase condensed, coloured by side, no box — a dark
    halo keeps them readable over the photo. Canvas-drawn labels (launch points, UAS, firing units) match it. */
-.tag { position: absolute; left: 0; top: 0; transform: translate(-50%, -130%); white-space: nowrap;
+.tag { position: absolute; left: 0; top: 0; white-space: nowrap;
   font: 700 13px var(--font-head); letter-spacing: .06em; text-transform: uppercase; padding: 0;
-  text-shadow: 0 0 2px rgba(5, 8, 6, .95), 0 0 4px rgba(5, 8, 6, .9), 0 1px 2px #000; }
-.tag.op { color: var(--friend); }
+  text-shadow: 0 0 1px #050806, 0 0 3px #050806, 0 1px 2px #000; }
+.tag.op, .tag.symtag { color: var(--friend); }
 #symlabels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
-.tag.symtag { color: var(--friend); transform: translate(-50%, 0); }   /* under a unit or UAS symbol (top = symbol's foot) */
 /* Map view grid margins (2026-11-11): line numbers along the screen edges, like a printed map's neatline */
 #mapgrid { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
 #mapgrid .gl { position: absolute; font: 700 14px var(--font-head); letter-spacing: .04em; color: var(--brass);
@@ -94,7 +93,7 @@ body { background: var(--ground); color: var(--ink); font-family: var(--font-bod
 #mapgrid .gzd { position: absolute; left: 34px; font: 600 12px var(--font-mono); letter-spacing: .04em; color: var(--brass);
   background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; white-space: pre; }
 #mapgrid .gzd:empty { display: none; }
-.tag.rt { color: var(--enemy); transform: translate(-50%, -50%); width: auto; margin: 0; }   /* width, margin: not the .rt table's */
+.tag.rt { color: var(--enemy); width: auto; margin: 0; }   /* width, margin: not the .rt table's */
 h1 { margin: 0; font-family: var(--font-head); font-weight: 600; font-size: 22px; letter-spacing: .04em; text-transform: uppercase; text-wrap: balance; }
 .meta { margin: 0; font-size: 13px; line-height: 1.45; color: var(--dim); }
 .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -306,9 +305,8 @@ body.qf-armed::after { content: ''; position: fixed; inset: 0; pointer-events: n
 .ghalt[aria-pressed="true"] { border-color: #c8402c; color: #ffb3a5; background: rgba(200, 64, 44, .12); }
 .ghalt:disabled { opacity: .4; cursor: default; }
 .ptrow { display: grid; gap: 6px; background: rgba(214, 178, 90, .08); border-radius: 4px; padding: 6px; }
-.tag.holdtag { color: var(--brass); transform: translate(0, -50%); font-size: 11px; }
+.tag.holdtag { color: var(--brass); font-size: 11px; }
 #oplabels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
-.tag.oplab { transform: translate(-50%, -100%); }
 
 /* site chrome: the title links home */
 a.tb-name { color: inherit; text-decoration: none; }
@@ -349,7 +347,6 @@ a.tb-name:hover { color: var(--brass); }
 .umodal-b .row { gap: 8px; }
 .umodal-b .feed-btn { margin-left: 0; border: 1px solid #d6b25a; color: #10140f; background: #d6b25a; font-weight: 700; padding: 6px 14px; border-radius: 4px; cursor: pointer; }
 .umodal-b .umodal-x { padding: 6px 14px; }
-.tag.op { margin-top: -16px; }
 .umodal-b .umodal-x { background: transparent; border: 1px solid #3a4a3d; color: #e6e9df; border-radius: 4px; cursor: pointer; font: inherit; }
 
 /* Rules and Assumptions (2026-11-02): see-through tab bottom right; opens a page of every rule and number, built from the live tables */

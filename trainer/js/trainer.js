@@ -709,26 +709,82 @@ vec3 gradeGround(vec3 base, vec3 lit){
   const symTags = new Map();             // sprite -> div
   function symTag(s, text) { const d = document.createElement('div'); d.className = 'tag symtag'; d.textContent = text; symTagBox.appendChild(d); symTags.set(s, d); }
   const symTagV = new THREE.Vector3();
-  // One screen placement for every HTML name. translate() keeps the fractional pixel, so the name
-  // stays put on its symbol while the view moves; left/top gets snapped by the browser and shimmers.
+  // Only names already approved for this view enter the layout. Measure asynchronously (no layout
+  // reads in the projection loop), and reuse offsets until a symbol moves a pixel or a name changes.
+  const tagInfo = new WeakMap(), pins = [], MAX_FIT_TAGS = 96;
+  let pinCount = 0, layoutDirty = true;
+  const tagSizes = new ResizeObserver(entries => {
+    for (const { target, contentRect } of entries) {
+      const p = tagInfo.get(target);
+      if (contentRect.width) { p.w = contentRect.width; p.h = contentRect.height; layoutDirty = true; }
+    }
+  });
+  addEventListener('resize', () => { layoutDirty = true; });
   function pinTag(el, x, y) {
-    let ax = '-50%', ay = '-130%';
-    if (el.classList.contains('symtag')) ay = '0';
-    else if (el.classList.contains('oplab')) ay = '-100%';
-    else if (el.classList.contains('holdtag')) { ax = '0'; ay = '-50%'; }
-    else if (el.classList.contains('rt')) ay = '-50%';
-    el.style.transform = 'translate(' + x + 'px,' + y + 'px) translate(' + ax + ',' + ay + ')';
+    let p = tagInfo.get(el);
+    if (!p) {
+      p = { el, w: 0, h: 16, below: el.classList.contains('symtag'), hold: el.classList.contains('holdtag') };
+      tagInfo.set(el, p); tagSizes.observe(el);
+    }
+    if (pins[pinCount] !== p || Math.abs(x - p.lastX) >= 1 || Math.abs(y - p.lastY) >= 1) layoutDirty = true;
+    p.x = x; p.y = y; pins[pinCount++] = p;
+  }
+  function fitTag(p, i, width) {
+    p.lastX = p.x; p.lastY = p.y;
+    const half = p.w / 2, gap = p.h / 2 + 14, first = p.below ? gap : -gap;
+    const centre = p.x >= 0 && p.x <= width ? Math.max(half + 3, Math.min(width - half - 3, p.x)) : p.x;
+    // Offset text only. Prefer its usual side, then the opposite side or beside the symbol.
+    // Bound the work even on a crowded instructor map; never drop a name to make room.
+    function place(x, dy) {
+      const y = p.y + dy;
+      for (let j = 0; j < Math.min(MAX_FIT_TAGS, pins.length); j++) {
+        const q = pins[j];
+        if (j < i && Math.abs(x - q.cx) < half + q.w / 2 + 4 && Math.abs(y - q.cy) < (p.h + q.h) / 2 + 3) return false;
+        if (j !== i && Math.abs(x - q.x) < half + 11 && Math.abs(y - q.y) < p.h / 2 + 11) return false;
+      }
+      p.cx = x; p.cy = y; return true;
+    }
+    p.cx = p.hold ? p.x + half + 16 : centre; p.cy = p.y + (p.hold ? 0 : first);
+    if (i >= MAX_FIT_TAGS) return;
+    // For close pairs abreast, try the empty side first. Otherwise the first name can
+    // take the only usable space above its neighbour, especially against a screen edge.
+    for (let j = i + 1; j < Math.min(MAX_FIT_TAGS, pins.length); j++) {
+      const q = pins[j], dx = q.x - p.x;
+      if (Math.abs(p.y - q.y) >= p.h || Math.abs(dx) >= half + q.w / 2) continue;
+      const side = p.x + (dx < 0 ? 1 : -1) * (half + 16);
+      if (side - half >= 0 && side + half <= width && place(side, 0)) return;
+      break;
+    }
+    if (place(p.cx, p.cy - p.y) || place(centre, -first)) return;
+    if (p.x + p.w + 16 <= width && (place(p.x + half + 16, 0) || place(p.x + half, first) || place(p.x + half, -first))) return;
+    if (p.x - p.w - 16 >= 0 && (place(p.x - half - 16, 0) || place(p.x - half, first) || place(p.x - half, -first))) return;
+    const outer = first + Math.sign(first) * (p.h + 4);
+    if (!place(centre, outer)) place(centre, -outer);
+  }
+  function finishTags() {
+    if (pins.length !== pinCount) { pins.length = pinCount; layoutDirty = true; }
+    for (let i = 0; i < pinCount; i++) {
+      const p = pins[i];
+      if (layoutDirty) fitTag(p, i, innerWidth);
+      // Retain fractional motion between layouts so labels don't shimmer during a pan.
+      const x = p.cx + (p.x - p.lastX), y = p.cy + (p.y - p.lastY);
+      if (x === p.drawX && y === p.drawY) continue;
+      p.drawX = x; p.drawY = y;
+      p.el.style.transform = 'translate(' + x + 'px,' + y + 'px) translate(-50%, -50%)';
+    }
+    pinCount = 0; layoutDirty = false;
   }
   function symTagTick(cam, w, h) {
     symTagBox.hidden = !showLabels;
     if (!showLabels) return;
-    const ppy = cam.projectionMatrix.elements[5] * h / 2;     // screen px per unit of sprite scale
+    const ppy = cam.projectionMatrix.elements[5] * h / 2;
     for (const [s, d] of symTags) {
       let o = s, vis = true; for (; o.parent; o = o.parent) if (!o.visible) vis = false;
       if (o.type !== 'Scene') { d.remove(); symTags.delete(s); continue; }
       if (vis) { s.getWorldPosition(symTagV).project(cam); vis = symTagV.z < 1 && Math.abs(symTagV.x) < 1.1 && Math.abs(symTagV.y) < 1.1; }
       d.style.display = vis ? '' : 'none';
-      if (vis) pinTag(d, (symTagV.x + 1) / 2 * w, (1 - symTagV.y) / 2 * h + s.scale.y * ppy * 6 / 128 + 1);
+      // The symbol is painted in the upper half of the sprite; fit around its centre.
+      if (vis) pinTag(d, (symTagV.x + 1) / 2 * w, (1 - symTagV.y) / 2 * h - s.scale.y * ppy * 0.25);
     }
   }
   const opTex = (() => {                // observation post: filled triangle with a dark centre dot
@@ -4184,14 +4240,14 @@ void main(){
         const v = view.g.get(g.id); if (!v) continue;
         let show = names && v.sym.visible;
         if (show) { pv.copy(v.sym.position).project(camera); show = pv.z < 1 && Math.abs(pv.x) < 1.1 && Math.abs(pv.y) < 1.1;
-          if (show) pinTag(v.label, (pv.x + 1) / 2 * w, (1 - pv.y) / 2 * h - 14); }
+          if (show) pinTag(v.label, (pv.x + 1) / 2 * w, (1 - pv.y) / 2 * h); }
         v.label.style.display = show ? '' : 'none';
       }
       const hideHolds = !names || obs || !showRoutes;
       for (const ht of holdTags) {
         let show = !hideHolds;
         if (show) { pv.copy(ht.pos).project(camera); show = pv.z < 1 && Math.abs(pv.x) < 1.1 && Math.abs(pv.y) < 1.1;
-          if (show) pinTag(ht.el, (pv.x + 1) / 2 * w + 16, (1 - pv.y) / 2 * h); }
+          if (show) pinTag(ht.el, (pv.x + 1) / 2 * w, (1 - pv.y) / 2 * h); }
         ht.el.style.display = show ? '' : 'none';
       }
     }
@@ -7291,9 +7347,10 @@ void main(){
           v.copy(t.v).project(camera);
           const show = v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1;
           t.d.style.display = show ? '' : 'none';
-          if (show) pinTag(t.d, (v.x + 1) / 2 * w, (1 - v.y) / 2 * h);
+          if (show) pinTag(t.d, (v.x + 1) / 2 * w, (1 - v.y) / 2 * h - 0.005 * camera.projectionMatrix.elements[5] * h);
         }
       }
+      finishTags();
     });
     PERF.end();
     if (!once) requestAnimationFrame(loop);
