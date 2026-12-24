@@ -1131,10 +1131,10 @@ vec3 gradeGround(vec3 base, vec3 lit){
     if (f.z > 6.0 && f.y > 1.5 && f.y < f.z - 0.8) {
       float wy = smoothstep(0.28, 0.34, fract(fl)) * (1.0 - smoothstep(0.78, 0.84, fract(fl)));
       float wx = smoothstep(0.14, 0.22, fract(cx)) * (1.0 - smoothstep(0.78, 0.86, fract(cx)));
-      vec3 glass = diffuseColor.rgb * 0.35 + vec3(0.015, 0.025, 0.04);
-      diffuseColor.rgb = mix(diffuseColor.rgb, glass, mix(0.16, wx * wy * 0.6, near));   // far: an average tone
+      vec3 glass = diffuseColor.rgb * 0.28 + vec3(0.012, 0.024, 0.041);
+      diffuseColor.rgb = mix(diffuseColor.rgb, glass, mix(0.18, wx * wy * 0.68, near));   // far: an average tone
     }
-    diffuseColor.rgb *= mix(0.68, 1.0, smoothstep(0.0, 6.0, f.y));                          // darker at street level
+    diffuseColor.rgb *= mix(0.60, 1.0, smoothstep(0.0, 6.0, f.y));                          // darker at street level
   }`);
       };
       const roofMat = new THREE.MeshLambertMaterial({ map: tex, color: new THREE.Color(1.08, 1.08, 1.06) });   // Photo roofs: a touch brighter than the ground
@@ -1177,8 +1177,9 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
             for (let i = 0; i < n; i++) {           // walls: 4 vertices per edge, flat shade from the sun
               const j = (i + 1) % n, ax = r[2 * i] - ox, az = r[2 * i + 1] - oz, bx = r[2 * j] - ox, bz = r[2 * j + 1] - oz;
               const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz) || 1;
-              const s = 0.5 + 0.55 * Math.max(0, (-dz / len) * L.x + (dx / len) * L.z);   // stronger sun / shade sides
-              const c = [lin(wr * s), lin(wg * s), lin(wb * s)];
+              // Bake cool sky fill and warm direct light once per wall, in the existing colour bytes.
+              const sunward = Math.max(0, (-dz / len) * L.x + (dx / len) * L.z);
+              const c = [lin(wr * (0.455 + 0.65 * sunward)), lin(wg * (0.48 + 0.60 * sunward)), lin(wb * (0.52 + 0.52 * sunward))];
               const u0 = u % 30000, u1 = u0 + Math.round(len); u += Math.round(len);
               for (const [x, y, z, uu, hy] of [[ax, yb, az, u0, 0], [bx, yb, bz, u1, 0], [bx, yt, bz, u1, hh], [ax, yt, az, u0, hh]]) {
                 pos[v * 3] = x; pos[v * 3 + 1] = y; pos[v * 3 + 2] = z; colr.set(c, v * 3);
@@ -1196,7 +1197,11 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
           // plain tone: the photo colour, a third of the way to grey, lifted, then varied per building
           const hsh = Math.imul((b.rgb ^ (yt * 7919) ^ (all.length * 104729)) >>> 0, 2654435761) >>> 0;
           const gr = (R + G + Bl) / 3, vb = 0.86 + (hsh & 255) / 255 * 0.3, warm = ((hsh >> 8) & 255) / 255 - 0.5;
-          const tone = c => Math.max(0, Math.min(255, ((c * 0.65 + gr * 0.35) * 1.12 + 10) * vb));
+          // Roll off the bright end so sunlit concrete keeps its variation instead of clipping to white.
+          const tone = c => {
+            const v = ((c * 0.65 + gr * 0.35) * 1.12 + 10) * vb;
+            return Math.max(0, Math.min(232, v > 178 ? 178 + (v - 178) * 0.46 : v));
+          };
           const rc = [lin(tone(R + warm * 14)), lin(tone(G)), lin(tone(Bl - warm * 14))];
           const A = b.top - b.base > TALL ? RT : RR, s0 = A.v;
           for (const p of all) {
