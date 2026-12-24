@@ -1364,12 +1364,14 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
         }
         return [R / k, G / k, B / k];
       }
-      function leafColour(x, z, out, palm) {
-        // photo colour pulled toward a leaf green (the 6 m sample often catches pavement or roof), kept mid-dark
+      function leafColour(x, z, out, palm, seed) {
+        // Keep local photo variation, with a little warm/cool variation shared by all tiers of this tree.
         let [R, G, B] = photoAt(x, z);
-        const w = palm ? 0.35 : 0.45;
-        R = R * w + 62 * (1 - w); G = G * w + 92 * (1 - w); B = B * w + 48 * (1 - w);
-        const lum = 0.3 * R + 0.59 * G + 0.11 * B, k = Math.min(1.15, Math.max(0.75, 92 / Math.max(1, lum)));
+        const w = palm ? 0.32 : 0.4, warm = ((seed >>> 16) & 255) / 255 - 0.5;
+        R = R * w + (67 + 24 * warm) * (1 - w);
+        G = G * w + (palm ? 110 : 102) * (1 - w);
+        B = B * w + (53 - 16 * warm) * (1 - w);
+        const lum = 0.3 * R + 0.59 * G + 0.11 * B, k = Math.min(1.24, Math.max(0.75, (98 + 10 * warm) / Math.max(1, lum)));
         return out.setRGB(Math.min(1, R * k / 255), Math.min(1, G * k / 255), Math.min(1, B * k / 255)).convertSRGBToLinear();
       }
       function crownGeo(seed, detail = 1) {     // detail 1: 80 triangles, 0: 20, -1: an 8-triangle octahedron
@@ -1381,7 +1383,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
           x *= k; y *= k; z *= k;
           if (y < -0.5) y = -0.5 + (y + 0.5) * 0.4;                    // flatter underneath
           p.setXYZ(i, x, y, z);
-          const sh = 0.55 + 0.45 * Math.min(1, Math.max(0, (y + 0.6) / 1.5)); c[i * 3] = c[i * 3 + 1] = c[i * 3 + 2] = sh;
+          const sh = 0.63 + 0.37 * Math.min(1, Math.max(0, (y + 0.6) / 1.5)); c[i * 3] = c[i * 3 + 1] = c[i * 3 + 2] = sh;
         }
         g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.computeVertexNormals(); return g;
       }
@@ -1443,14 +1445,14 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
           e.set(0, (hs % 628) / 100, 0); q.setFromEuler(e);
           const fr = Math.max(2.5, r * 1.15);
           p.set(x + up.x, g0 + up.y + 0.4, z + up.z); sc.set(fr, fr, fr); mtx.compose(p, q, sc);
-          palms.setMatrixAt(pi, mtx); palms.setColorAt(pi++, leafColour(x, z, col, true));
+          palms.setMatrixAt(pi, mtx); palms.setColorAt(pi++, leafColour(x, z, col, true, hs));
           continue;
         }
         const v = hs % VAR, cv = Math.max(1, Math.min(r * 1.15, h * 0.5)), yc = g0 + h - cv;   // crown about the top 60 % of the tree
         e.set(0, (hs % 628) / 100, 0); q.setFromEuler(e);
         const sq2 = 0.9 + ((hs >> 12) & 255) / 255 * 0.25;
         p.set(x, yc, z); sc.set(r * sq2, cv, r / sq2); mtx.compose(p, q, sc);
-        crowns[v].setMatrixAt(used[v], mtx); crowns[v].setColorAt(used[v]++, leafColour(x, z, col, false));
+        crowns[v].setMatrixAt(used[v], mtx); crowns[v].setColorAt(used[v]++, leafColour(x, z, col, false, hs));
         const th = yc - g0;
         if (th > 0.8) {
           const tr = Math.min(0.6, Math.max(0.14, r * 0.07));
