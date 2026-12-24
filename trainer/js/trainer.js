@@ -4876,6 +4876,9 @@ void main(){
     let parts = [];                              // per model: [{ mesh: InstancedMesh, local: Matrix4 }]
     const silhouettes = [];
     function initCarSilhouettes() {
+      // The palette is sRGB like the model paint, but r128 instance colours are linear.
+      // Convert once per spec, including the untextured LITE path, not per car per frame.
+      for (const sp of specs) sp.paint = new THREE.Color(COLOURS[sp.colour] || 0x888888).convertSRGBToLinear();
       // Three side profiles based on the civilian pack's passenger cars, pickups and vans. Nose is +Z.
       const profiles = [
         [[-0.5, 0.12], [0.5, 0.12], [0.5, 0.52], [0.25, 0.58], [0.07, 1], [-0.25, 1], [-0.39, 0.6], [-0.5, 0.55]],
@@ -4919,7 +4922,7 @@ void main(){
       }
     }
     const WHITE = new THREE.Color(1, 1, 1), BURNT = new THREE.Color(0.17, 0.16, 0.15);
-    const M = new THREE.Matrix4(), M2 = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0), C = new THREE.Color();
+    const M = new THREE.Matrix4(), M2 = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
     let focus = [], cams = [], frame = 0;
     function tick(t, extraFocus) {
       if (!built || !N) { grp.visible = false; if (frame++ % 30 === 0) for (const c of hit) OPFOR.debug.burn.hide((c.boat ? 'boat:' : 'civ:') + c.i, true); for (const q of boatParts) q.mesh.visible = false; wakes.visible = false; return; }
@@ -4961,7 +4964,7 @@ void main(){
     function place(c) { P.set(c.cx, (heightAt(c.cx, c.cz) + ROAD_LIFT[c.cl]) * ex, c.cz); Q.setFromAxisAngle(Y, c.chd); S.set(1, 1, 1); M.compose(P, Q, S); }
     function drawSilhouette(c, t) {
       const mesh = silhouettes[c.profile], k = mesh.count++, sp = specs[c.mi]; P.set(c.cx, (heightAt(c.cx, c.cz) + ROAD_LIFT[c.cl]) * ex, c.cz); Q.setFromAxisAngle(Y, c.chd); S.set(sp.W, sp.H, sp.L);
-      M.compose(P, Q, S); mesh.setMatrixAt(k, M); mesh.setColorAt(k, c.st && t >= c.st.t ? BURNT : C.setHex(COLOURS[sp.colour] || 0x888888));
+      M.compose(P, Q, S); mesh.setMatrixAt(k, M); mesh.setColorAt(k, c.st && t >= c.st.t ? BURNT : sp.paint);
     }
     // ---- boats (Lee, 2026-11-03): fishing boats offshore, under the same Civilians setting. About half lie at anchor
     //      (gently swinging), the rest motor between random offshore points. Kept 150 m+ off the shore; paths stay on water.
