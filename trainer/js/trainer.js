@@ -301,7 +301,9 @@ void main(){
   const scene = new THREE.Scene();
   // sky: a gradient dome that follows the camera; fog fades everything to the horizon colour, so land and sea
   // melt into the sky instead of ending at an edge (both the map view and standing at an OP)
-  const HORIZON = 0xbccbd8, ZENITH = 0x5b87b4;
+  // Daylight palette in display space. Water and edge haze mix in linear space before encoding.
+  const HORIZON = 0xc4d6df, ZENITH = 0x467eb2;
+  const SUN_POSITION = new THREE.Vector3(-6000, 7000, -4000);
   scene.background = new THREE.Color(HORIZON);
   scene.fog = new THREE.Fog(HORIZON, 12000, 55000);
   const sky = new THREE.Mesh(new THREE.SphereGeometry(70000, 32, 16), new THREE.ShaderMaterial({
@@ -309,7 +311,7 @@ void main(){
     uniforms: { hz: { value: new THREE.Color(HORIZON) }, zn: { value: new THREE.Color(ZENITH) } },
     vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: 'uniform vec3 hz; uniform vec3 zn; varying vec3 vP; void main(){ float h = max(normalize(vP).y, 0.0);' +
-      ' gl_FragColor = vec4(mix(hz, zn, pow(h, 0.55)), 1.0); }'
+      ' gl_FragColor = vec4(mix(hz, zn, pow(h, 0.62)), 1.0); }'
   }));
   // Draw order (2026-11-04, perf): the renderer draws solid things nearest-first only within one material, so give the costly
   // full-screen surfaces a late turn and let them skip whatever is already in front: everything else, ground 1, sea 2, sky 3.
@@ -343,9 +345,9 @@ void main(){
   //      and whitecaps toned down, and a slow foam line along the shore. Real time, not sim time (cosmetic).
   const WATER = {
     time: { value: 0 },
-    sunDir: { value: new THREE.Vector3(-6000, 7000, -4000).normalize() },
-    hz: { value: new THREE.Color(0xbccbd8).convertSRGBToLinear() },
-    zn: { value: new THREE.Color(0x5b87b4).convertSRGBToLinear() }
+    sunDir: { value: SUN_POSITION.clone().normalize() },
+    hz: { value: new THREE.Color(HORIZON).convertSRGBToLinear() },
+    zn: { value: new THREE.Color(ZENITH).convertSRGBToLinear() }
   };
   const WATER_GLSL = `
 uniform float uTime; uniform vec3 uSun; uniform vec3 uHz; uniform vec3 uZn;
@@ -472,7 +474,7 @@ vec3 gradeGround(vec3 base, vec3 lit){
   vec3 shade = lit / max(base, vec3(1e-4)) / FLAT;
   vec3 c = base * mix(vec3(1.0), shade, 0.5) * 0.97;
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  c = mix(vec3(l), c, 1.2);
+  c = mix(vec3(l), c, 1.11);
   return max(pow(max(c, 0.0), vec3(1.1)) * 1.06, 0.0);
 }
 `;
@@ -632,9 +634,10 @@ vec3 gradeGround(vec3 base, vec3 lit){
   })();
   const sea = new THREE.Mesh(seaGeo, seaMat);
   sea.rotation.x = -Math.PI / 2; sea.position.y = -2; sea.renderOrder = 2; sea.name = 'open sea'; scene.add(sea);
-  scene.add(new THREE.HemisphereLight(0xdfe6d8, 0x2a2a22, 0.55));
-  const sun = new THREE.DirectionalLight(0xffffff, 0.9);
-  sun.position.set(-6000, 7000, -4000);
+  // Cool sky fill balances warm sun, keeping level ground near gradeGround's FLAT reference.
+  scene.add(new THREE.HemisphereLight(0xd4e5f7, 0x302d27, 0.55));
+  const sun = new THREE.DirectionalLight(0xfff7ea, 0.9);
+  sun.position.copy(SUN_POSITION);
   scene.add(sun);
 
   // ---- overlays, rebuilt when exaggeration changes
@@ -1052,7 +1055,7 @@ vec3 gradeGround(vec3 base, vec3 lit){
     let P = [];                                     // parts: { r: rings (dm), top (m), x0, z0, x1, z1 }
     onExCity = () => { grp.scale.y = ex; };
     const lin = v => Math.round(255 * Math.pow(v / 255, 2.2));   // sRGB byte -> linear byte (MeshBasic colours are linear)
-    const L = new THREE.Vector3(-6000, 7000, -4000).normalize();
+    const L = SUN_POSITION.clone().normalize();
     async function grid(b64) {
       const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
       const raw = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
