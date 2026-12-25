@@ -1,4 +1,7 @@
-"""Bake small patches of Hybrid ground paint. Run with Python, numpy, shapely >=2.1 and Pillow.
+"""python tools/bake_surfaces.py path/to/hawaii-261031.osm.pbf
+
+Requires numpy, shapely >=2.1, Pillow, osmium and pyproj.
+Pitch outlines © OpenStreetMap contributors, ODbL 1.0.
 
 Use the trainer's 10 m diagonal, never a flat plane over the hills. Only the
 clipped triangles go to the browser. No coastline geometry or island texture.
@@ -9,6 +12,7 @@ import io
 import json
 import random
 import struct
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -16,10 +20,12 @@ import shapely as shp
 from PIL import Image, ImageDraw
 from shapely.affinity import affine_transform
 
+from field_paint import Pitches, artwork
+
 DATA = Path(__file__).resolve().parents[1] / "trainer" / "data"
 dem = json.loads((DATA / "dem.json").read_text())["data"]
 height = np.frombuffer(gzip.decompress(base64.b64decode(dem)), "<i2").reshape(1000, 1200)
-atlas = Image.new("RGB", (256, 256), "#898984")
+atlas = Image.new("RGB", (512, 256), "#898984")
 vertices, indices = {}, []
 
 
@@ -132,4 +138,8 @@ def save():
 
 if __name__ == "__main__":
     harbour()
+    artwork(atlas)
+    fields = Pitches(patch)
+    fields.apply_file(sys.argv[1], locations=True)
+    print(fields.count)
     save()
