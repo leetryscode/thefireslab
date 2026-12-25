@@ -1105,7 +1105,18 @@ vec3 gradeGround(vec3 base, vec3 lit){
   pair('vs-5', 'vs-10', () => { VS.range = 5000; }, () => { VS.range = 10000; });
 
   // Optional, static paint only. Never gate either terrain or routing on this file.
-  const streetPaint = load('streets.json', 'json').catch(() => null);
+  const streetPaint = load('streets.json', 'json').then(data => {
+    const coord = n => Number.isInteger(n) && Math.abs(n) < 100000;
+    const valid = (list, size, check) => Array.isArray(list) && list.every(r =>
+      Array.isArray(r) && r.length === size && coord(r[0]) && coord(r[1]) && check(r));
+    if (!valid(data.crossings, 2, () => true) ||
+        !valid(data.facades, 4, r => coord(r[2]) && (r[3] === 'deck' || r[3] === 'shed')) ||
+        !valid(data.rows, 5, ([x, z, a, b, n]) => coord(a) && coord(b) && Number.isInteger(n) &&
+          Math.abs(n) >= 3 && Math.abs(n) <= 500 && Math.abs(Math.hypot(a - x, b - z) - 27 * Math.abs(n)) < 2)) {
+      throw new Error('Unexpected street paint format');
+    }
+    return data;
+  }).catch(e => { console.warn('Using unmarked streets:', e.message); return null; });
   const paintWithinBudget = () => Promise.race([streetPaint, new Promise(resolve => setTimeout(resolve, 200, null))]);
 
   // ---- CITY: lidar buildings and trees (data/city.json, built by Trainer\pipeline\build_city.py, pack_city.py, then
@@ -1853,10 +1864,12 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       let v = 0;
       // Share the road triangles, changing only the asphalt UVs either side of a crossing.
       // Negative width means distance to the marked node, not distance along the whole road.
-      const markedEnd = (src, distance) => {
+      const markedEnd = (src, distance, other = src) => {
         const first = v;
         for (let i = src * 3; i < src * 3 + 6; i += 3) {
-          P.push(P[i], P[i + 1], P[i + 2]); C.push(C[i], C[i + 1], C[i + 2]);
+          const j = i + (other - src) * 3;
+          P.push((P[i] + P[j]) / 2, (P[i + 1] + P[j + 1]) / 2, (P[i + 2] + P[j + 2]) / 2);
+          C.push(C[i], C[i + 1], C[i + 2]);
           RA.push(RA[i], distance, -RA[i + 2]); v++;
         }
         return first;
@@ -1889,6 +1902,12 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
               if (j === 2 && (pts[k - 1][2] || pts[k][2])) {
                 const len = along - RA[last * 3 + 1];
                 s = markedEnd(s, pts[k - 1][2] ? 0 : len);
+                // A short block with two crossings needs a nonzero distance in the middle.
+                if (pts[k - 1][2] && pts[k][2]) {
+                  const mid = markedEnd(last + j, len / 2, t);
+                  I.push(s, s + 1, mid, s + 1, mid + 1, mid);
+                  s = mid;
+                }
                 t = markedEnd(t, pts[k][2] ? 0 : len);
               }
               I.push(s, s + 1, t, s + 1, t + 1, t);
