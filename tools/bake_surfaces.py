@@ -141,5 +141,6 @@ if __name__ == "__main__":
     artwork(atlas)
     fields = Pitches(patch)
     fields.apply_file(sys.argv[1], locations=True)
+    fields.finish()
     print(fields.count)
     save()

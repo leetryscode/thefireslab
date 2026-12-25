@@ -62,6 +62,18 @@ def artwork(atlas):
                 d.line((x+8*j, y, x+8*j, y+10), chalk, 2)
     d.line((912, 664, 912, 1000), chalk, 3)
     d.rectangle((32, 664, 992, 1000), outline=chalk, width=5)
+    # Pack the track beside the gridiron, keeping the same 512 x 256 atlas.
+    grid = image.crop((0, 640, 1024, 1024))
+    image.paste(grid.resize((896, 384), Image.Resampling.LANCZOS), (0, 640))
+    d.rectangle((896, 640, 1023, 895), "#a05d50")
+    for lane in range(8):
+        x = 912 + lane * 12
+        d.rectangle((x, 640, x + 11, 895), "#a35f51" if lane % 2 else "#99584e")
+        d.line((x, 640, x, 895), "#e8cbb3", 2 if lane else 4)
+        d.line((x, 668 + lane * 6, x + 11, 668 + lane * 6), chalk, 2)
+    d.line((1008, 640, 1008, 895), chalk, 4)
+    d.line((912, 854, 1008, 854), chalk, 3)
+    d.rectangle((896, 896, 1023, 1023), "#758e60")
     # Bake the fading and wear here, with no noise function on the GPU.
     rng = np.random.default_rng(23)
     tone = rng.normal(0, 2, (256, 256))
@@ -94,12 +106,50 @@ def diamond(poly):
     return np.array([[forward[1], -forward[0]], -forward])
 
 
+def school_track(patch, oval, field):
+    """The school oval maps the grass inside the track, not a second pitch."""
+    corners = np.array(oval.minimum_rotated_rectangle.exterior.coords)
+    centre = corners[:4].mean(axis=0)
+    edges = np.diff(corners, axis=0)[:2]
+    lengths = np.linalg.norm(edges, axis=1)
+    radius = min(lengths) / 2
+    arm = max(lengths) / 2 - radius
+    along = edges[lengths.argmax()] / max(lengths)
+    across = np.array([-along[1], along[0]])
+    ends = centre + np.array([[-arm], [arm]]) * along
+    # These coordinates are shared by the turf and the lanes, avoiding
+    # overlaps and gaps on the bends. The field itself keeps its original UVs.
+    angles = np.linspace(-np.pi / 2, np.pi / 2, 33)
+    arc = np.outer(np.cos(angles), along) + np.outer(np.sin(angles), across)
+    normals = np.vstack((arc, -arc))
+    origins = np.repeat(ends[::-1], len(arc), axis=0)
+    inner = origins + normals * radius
+    outer = origins + normals * (radius + 8 * 1.22)
+    grass = Polygon(inner)
+    assert grass.contains(field)
+    matrix = np.diag([0.16, 0.30]) @ np.array([along, across])
+    patch(grass.difference(field), [*matrix.flat, *([496, 240] - matrix @ centre)])
+    # A short strip of lane paint repeated around the entire oval. Project
+    # across each chord so every lane continues at the same radius.
+    for i in range(len(inner)):
+        j = (i + 1) % len(inner)
+        quad = Polygon([inner[i], inner[j], outer[j], outer[i]])
+        chord = inner[j] - inner[i]
+        outward = normals[i] + normals[j]
+        u = outward * (24 / (outward @ (outer[i] - inner[i])))
+        # Use the start/finish marks only on the straights.
+        straight = j % len(arc) == 0
+        v = chord * ((56 if straight else 3) / (chord @ chord))
+        matrix = np.array([u, v])
+        patch(quad, [*matrix.flat, *([484, 164 if straight else 194] - matrix @ inner[i])])
+
+
 class Pitches(osmium.SimpleHandler):
     rects = {
         # atlas x,y,w,h (4x pixels), regulation length and width in metres
         "tennis": (660, 16, 344, 294, 23.77, 10.97),
         "basketball": (660, 346, 344, 273, 28, 15),
-        "american_football": (32, 664, 960, 336, 109.73, 48.77)
+        "american_football": (28, 664, 840, 336, 109.73, 48.77)
     }
 
     def __init__(self, patch):
@@ -111,6 +161,12 @@ class Pitches(osmium.SimpleHandler):
         self.bounds = box(-3750, -3200, 4700, 3100).difference(
             Polygon([(-3750, -3200), (-2100, -3200), (-3750, -1450)]))
         self.placed = []
+        self.oval = self.infield = None
+
+    def finish(self):
+        if self.oval is not None and self.infield is not None:
+            school_track(self.patch, self.oval, self.infield)
+            self.count["track"] += 1
 
     def way(self, w):
         sport = w.tags.get("sport")
@@ -125,6 +181,12 @@ class Pitches(osmium.SimpleHandler):
         poly = Polygon(p)
         if not self.bounds.contains(poly) or not poly.is_valid or poly.area < 150:
             return
+        # Both ways are tagged american_football. Only this paired site has
+        # a confirmed oval in the photo. Do not infer tracks at other schools.
+        if w.id == 607633023:
+            self.oval = poly
+            return
+        school_field = w.id == 816439416
         if sport in self.rects:
             x, y, w, h, length, width = self.rects[sport]
             box = np.array(poly.minimum_rotated_rectangle.exterior.coords)
@@ -160,5 +222,7 @@ class Pitches(osmium.SimpleHandler):
                     return
                 poly = clipped
         self.placed.append(poly)
+        if school_field:
+            self.infield = poly
         self.patch(poly, [*matrix.flat, *offset])
         self.count[sport] += 1
