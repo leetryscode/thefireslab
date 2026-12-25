@@ -1165,7 +1165,7 @@ vec3 gradeGround(vec3 base, vec3 lit){
     }
     // Visual families only. All positions/heights are local metres. Use the centres of the
     // lidar parts rather than array indices so a re-export can reorder the city.
-    const RENDER = 0, LANAI = 1, GLASS = 2, SHED = 3, CAPITOL = 4, BANK = 5, RAINBOW = 6;
+    const RENDER = 0, LANAI = 1, GLASS = 2, SHED = 3, CAPITOL = 4, BANK = 5, RAINBOW = 6, GARAGE = 7;
     function facade(x, z, h, span) {
       if (Math.abs(x + 2481) < 10 && Math.abs(z + 1593) < 11 && h > 22 && h < 40) return CAPITOL;
       if (Math.abs(x + 2921) < 18 && Math.abs(z + 1651) < 19 && h > 115) return BANK;
@@ -1175,7 +1175,8 @@ vec3 gradeGround(vec3 base, vec3 lit){
       if (h > 27 && x < -2140 && z < -900) return GLASS;
       return h > 34 ? LANAI : RENDER;
     }
-    function buildBuildings(B) {
+    function buildBuildings(B, paint) {
+      const mapped = new Map((paint?.facades || []).map(([x, z, h, type]) => [x + ',' + z + ',' + h, type === 'deck' ? GARAGE : SHED]));
       // bucket parts by 1 km square (of the first vertex) -> one mesh each
       const sq = new Map();
       for (const b of B) {
@@ -1197,8 +1198,11 @@ vec3 gradeGround(vec3 base, vec3 lit){
           for (let bz = Math.floor(z0 / 10 / IDX); bz <= Math.floor(z1 / 10 / IDX); bz++) {
             const key = bx + ',' + bz; if (!idx.has(key)) idx.set(key, []); idx.get(key).push(k);
           }
-        const style = facade((x0 + x1) / 20, (z0 + z1) / 20, (b[1] - b[0]) / 10, Math.max(x1 - x0, z1 - z0) / 10);
-        sq.get(key).push({ rings, base, top, rgb: b[2] & 0xffffff, style });
+        const span = Math.max(x1 - x0, z1 - z0) / 10, height = (b[1] - b[0]) / 10;
+        const style = mapped.get(b[3][0] + ',' + b[3][1] + ',' + b[1]) ||
+          facade((x0 + x1) / 20, (z0 + z1) / 20, height, span);
+        const home = style === RENDER && height < 10 && span < 27 && span > 6;
+        sq.get(key).push({ rings, base, top, rgb: b[2] & 0xffffff, style, home, footprint: P[k] });
       }
       // The upper 3 bits of the positive Int16 height carry style (409.5 m available).
       // Roofs up to 40 m: the NAIP photo draped on top (lit like the ground, so they match it);
@@ -1218,7 +1222,7 @@ vec3 gradeGround(vec3 base, vec3 lit){
       bool hotel = kind == 1.0 || kind == 6.0;
       bool tower = kind == 2.0 || kind == 5.0;
       vec3 glass = wall * vec3(0.18, 0.28, 0.36) + vec3(0.009, 0.023, 0.039);
-      float coverage = tower ? 0.68 : hotel ? 0.48 : kind == 4.0 ? 0.56 : 0.22;
+      float coverage = tower ? 0.68 : hotel ? 0.48 : kind == 4.0 ? 0.56 : kind == 7.0 ? 0.43 : 0.22;
       float detail = 1.0 - smoothstep(0.34, 1.35, max(pixel.x, pixel.y));
       vec3 distant = mix(wall, glass, coverage);
       diffuseColor.rgb = distant;
@@ -1240,9 +1244,19 @@ vec3 gradeGround(vec3 base, vec3 lit){
           float pier = kind == 4.0 ? 0.29 : kind == 5.0 ? 0.34 : 0.44;
           float window = 1.0 - smoothstep(pier - width, pier + width, x);
           face = mix(wall, glass * (0.72 + 0.58 * t), window);
+        } else if (kind == 7.0) {
+          // Opaque painted recesses; none of these openings change visibility.
+          float opening = 1.0 - smoothstep(0.22, 0.30, abs(t - 0.41));
+          float post = 1.0 - smoothstep(0.40, 0.47, abs(fract(vFac.x / 7.8) - 0.5));
+          face = mix(wall, wall * 0.23, opening * post);
         } else if (kind == 3.0) {
           float clerestory = 1.0 - smoothstep(0.54, 0.84, abs(h - y - 1.6));
-          face = mix(wall * (0.92 + 0.16 * x), glass, pane * clerestory);
+          float door = (1.0 - smoothstep(0.29, 0.34, abs(fract(vFac.x / 9.6) - 0.5))) * (1.0 - smoothstep(4.5, 4.8, y));
+          face = mix(wall * (0.92 + 0.16 * x), glass, max(pane * clerestory, door * 0.68));
+        } else if (h < 11.0) {
+          float sill = 1.0 - smoothstep(0.16, 0.23, abs(t - 0.50));
+          float trim = 1.0 - smoothstep(0.03, 0.085, abs(t - 0.27));
+          face = mix(wall * (1.0 - 0.22 * trim), glass, pane * sill);
         } else {
           float window = (1.0 - smoothstep(0.22, 0.32, abs(t - 0.43))) * (1.0 - smoothstep(0.27, 0.38, x));
           face = mix(wall, glass, window * 0.83);
@@ -1254,12 +1268,19 @@ vec3 gradeGround(vec3 base, vec3 lit){
   }`);
       };
       const roofMat = new THREE.MeshLambertMaterial({ map: tex, color: new THREE.Color(1.08, 1.08, 1.06) });   // Photo roofs: a touch brighter than the ground
+      // Photo mode uses the original world-to-NAIP projection, freeing the existing UV
+      // buffer for plain-roof metres along/across each building's longest edge.
+      const WP = (NX - 1) * CELL, HP = (NY - 1) * CELL, TALL = 40;
+      roofMat.onBeforeCompile = sh => {
+        sh.vertexShader = sh.vertexShader.replace('#include <uv_vertex>',
+          `vUv = vec2(0.5) + (modelMatrix * vec4(position, 1.0)).xz / vec2(${WP.toFixed(1)}, -${HP.toFixed(1)});`);
+      };
       // Plain roofs: weathered membrane sheets. Resolve seams only at rooftop scale;
       // use one broad noise octave instead of two, with no roof texture or extra mesh.
       const plainMat = new THREE.MeshLambertMaterial({ vertexColors: true });
       plainMat.extensions = { derivatives: true };
       plainMat.onBeforeCompile = sh => {
-        sh.vertexShader = 'varying vec2 vW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vW = (modelMatrix * vec4(transformed, 1.0)).xz;');
+        sh.vertexShader = 'varying vec2 vW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vW = uv;');
         sh.fragmentShader = `varying vec2 vW;
 float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -1269,21 +1290,49 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
     vec2 px = fwidth(vW);
     float footprint = max(px.x, px.y);
     if (footprint < 5.0) {
-      float wear = vnoise(vW * 0.16) - 0.5;
+      float type = floor(vW.x / 4096.0 + 0.5);
+      vec2 local = vec2(vW.x - type * 4096.0, vW.y);
+      float wear = vnoise(local * 0.16) - 0.5;
       diffuseColor.rgb *= 1.0 + 0.24 * wear * (1.0 - smoothstep(1.0, 5.0, footprint));
-      if (footprint < 0.65) {
-        vec2 sheet = vW / vec2(2.4, 8.0);
+      if (type == 1.0 && footprint < 0.8) {
+        // Double-loaded rows with an unpainted drive aisle between them.
+        vec2 lot = abs(fract(local / vec2(2.7, 16.0) + 0.5) - 0.5) * vec2(2.7, 16.0);
+        float stripe = min(lot.x, lot.y);
+        float mark = (1.0 - smoothstep(0.035, 0.09 + footprint * 0.5, stripe)) * step(lot.y, 5.0);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.76, 0.73, 0.62), mark * (1.0 - smoothstep(0.16, 0.8, footprint)));
+      } else if (type == 2.0 || type == 3.0) {
+        // Standing seams on small homes, translucent roof lights on long sheds.
+        float rib = abs(fract(local.x / 1.1) - 0.5);
+        diffuseColor.rgb *= 1.0 - 0.17 * (1.0 - smoothstep(0.01, 0.09, rib)) * (1.0 - smoothstep(0.08, 0.35, footprint));
+        if (type == 2.0) {
+          vec2 cell = abs(fract(local / vec2(14.0, 11.0)) - 0.5);
+          float strip = (1.0 - smoothstep(0.27, 0.31, cell.x)) * (1.0 - smoothstep(0.05, 0.09, cell.y));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.23, 0.32, 0.34), strip * (1.0 - smoothstep(0.45, 1.5, footprint)));
+        }
+      } else if (footprint < 0.65) {
+        vec2 sheet = local / vec2(2.4, 8.0);
         sheet.y += 0.5 * mod(floor(sheet.x), 2.0);
         vec2 edge = (0.5 - abs(fract(sheet) - 0.5)) * vec2(2.4, 8.0);
         float seam = 1.0 - smoothstep(0.01, 0.055 + footprint, min(edge.x, edge.y));
         float panelTone = h21(floor(sheet)) - 0.5;
         diffuseColor.rgb *= 1.0 + (0.105 * panelTone - 0.18 * seam) * (1.0 - smoothstep(0.04, 0.65, footprint));
+        ${LITE ? '' : `
+        if (type == 4.0) {
+          // Flat service cabinet and paired fan grilles; never a physical obstacle.
+          vec2 p = abs(local);
+          float casing = max(p.x - 2.35, p.y - 1.14);
+          float vent = length(vec2(p.x - 1.12, p.y));
+          vec3 metal = mix(vec3(0.38, 0.41, 0.40), vec3(0.09, 0.12, 0.13), 1.0 - smoothstep(0.70, 0.83, vent));
+          float edge = 1.0 - smoothstep(0.02, 0.14, abs(casing));
+          diffuseColor.rgb = mix(diffuseColor.rgb, metal * (1.0 - edge * 0.6),
+            (1.0 - smoothstep(0.04, 0.19, casing)) * (1.0 - smoothstep(0.35, 0.65, footprint)));
+        }`}
       }
     }
   }`);
       };
       const rimMat = new THREE.LineBasicMaterial({ color: 0x8c8880, transparent: true, opacity: 0.45, depthWrite: false });   // faint roof edge, so a roof reads against the ground behind it
-      const WP = (NX - 1) * CELL, HP = (NY - 1) * CELL, TALL = 40;
+      const HOMES = [[205, 219, 199], [236, 218, 181], [207, 222, 226], [237, 204, 189], [223, 216, 196]];
       const FAC_LOW = [[226, 222, 212], [214, 204, 186], [196, 182, 158], [172, 168, 160], [190, 186, 176], [205, 196, 182], [160, 150, 136]];
       const FAC_TALL = [[238, 233, 218], [225, 229, 226], [223, 204, 183], [206, 215, 220], [230, 218, 203]];
       const OFFICE = [[170, 192, 199], [150, 175, 186], [211, 212, 206], [185, 200, 203]];
@@ -1306,14 +1355,16 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
           // walls: a facade colour per building (white render, tan, stone, concrete, blue-grey glass; towers lean to
           // white and glass), with a quarter of the roof colour mixed in so neighbours differ
           const wh = Math.imul((b.rgb ^ (yb * 31) ^ (yt * 7919) ^ (b.rings[0].length * 104729)) >>> 0, 2246822519) >>> 0;
-          const FAC = b.style === GLASS ? OFFICE : hh > 300 ? FAC_TALL : FAC_LOW;
+          const FAC = b.home ? HOMES : b.style === GLASS ? OFFICE : hh > 300 ? FAC_TALL : FAC_LOW;
           const fc = signature[b.style] || FAC[wh % FAC.length], fl = 0.92 + ((wh >> 10) & 63) / 63 * 0.16;
           const wr = (fc[0] * 0.75 + R * 0.25) * fl, wg = (fc[1] * 0.75 + G * 0.25) * fl, wb = (fc[2] * 0.75 + Bl * 0.25) * fl;
+          let longest = 0, east = 1, south = 0;
           for (const r of b.rings) {
             const n = r.length / 2; let u = 0;
             for (let i = 0; i < n; i++) {           // walls: 4 vertices per edge, flat shade from the sun
               const j = (i + 1) % n, ax = r[2 * i] - ox, az = r[2 * i + 1] - oz, bx = r[2 * j] - ox, bz = r[2 * j + 1] - oz;
               const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz) || 1;
+              if (r === b.rings[0] && len > longest) { longest = len; east = dx / len; south = dz / len; }
               // Bake cool sky fill and warm direct light once per wall, in the existing colour bytes.
               const sunward = Math.max(0, (-dz / len) * L.x + (dx / len) * L.z);
               const c = [lin(wr * (0.455 + 0.65 * sunward)), lin(wg * (0.48 + 0.60 * sunward)), lin(wb * (0.52 + 0.52 * sunward))];
@@ -1341,11 +1392,28 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
             const v = ((c * 0.65 + gr * 0.35) * 1.12 + 10) * vb;
             return Math.max(0, Math.min(232, v > 178 ? 178 + (v - 178) * 0.46 : v));
           };
-          const rc = [lin(tone(R + warm * 14)), lin(tone(G)), lin(tone(Bl - warm * 14))];
+          const rc = b.style === GARAGE ? [49, 49, 46] : [lin(tone(R + warm * 14)), lin(tone(G)), lin(tone(Bl - warm * 14))];
+          const box = b.footprint;
+          const cx = box ? (box.x0 + box.x1) / 2 : ox, cz = box ? (box.z0 + box.z1) / 2 : oz;
+          // Each 4096 m UV band is one roof finish. Keep equipment away from edges,
+          // holes, low roofs and special landmarks. Bridge decks have no footprint.
+          let finish = b.style === GARAGE ? 1 : b.style === SHED ? 2 : b.home ? 3 : 0;
+          if (!LITE && box && !finish && b.style <= GLASS && hh > 125 && b.rings.length === 1 &&
+              longest > 160 && inRing(b.rings[0], cx, cz) && !(wh & 1)) {
+            const clear = all.every((p, i) => {
+              const q = all[(i + 1) % all.length], dx = q.x - p.x, dz = q.y - p.y;
+              const t = THREE.MathUtils.clamp(((cx - p.x) * dx + (cz - p.y) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+              return Math.hypot(p.x + t * dx - cx, p.y + t * dz - cz) > 30;
+            });
+            if (clear) finish = 4;
+          }
           const A = b.top - b.base > TALL ? RT : RR, s0 = A.v;
           for (const p of all) {
             A.pos[A.v * 3] = p.x - ox; A.pos[A.v * 3 + 1] = yt; A.pos[A.v * 3 + 2] = p.y - oz;
-            A.uv[A.v * 2] = (p.x / 10 + WP / 2) / WP; A.uv[A.v * 2 + 1] = (HP / 2 - p.y / 10) / HP; A.col.set(rc, A.v * 3); A.v++;
+            const dx = (p.x - cx) / 10, dz = (p.y - cz) / 10;
+            A.uv[A.v * 2] = finish * 4096 + dx * east + dz * south;
+            A.uv[A.v * 2 + 1] = dz * east - dx * south;
+            A.col.set(rc, A.v * 3); A.v++;
           }
           for (const t of tris) { A.ind.set([s0 + t[0], s0 + t[2], s0 + t[1]], A.q); A.q += 3; }
         }
@@ -1643,7 +1711,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       const t0 = performance.now();
       [OB, OT] = await Promise.all([grid(d.ob), grid(d.ot)]);
       // A slow optional asset must not hold up the city or observer visibility.
-      const mask = await Promise.race([bake, new Promise(resolve => setTimeout(resolve, 250, null))]);
+      const [mask, paint] = await Promise.all([Promise.race([bake, new Promise(resolve => setTimeout(resolve, 250, null))]), paintWithinBudget()]);
       { // trimmed edge (TRIM): drop buildings and trees out in the false land, where they would stand bright in the shadow
         d.b = d.b.filter(b => edgeAt(b[3][0] / 10, b[3][1] / 10) > 0.75);
         const t = []; for (let i = 0; i < d.t.length; i += 4) if (edgeAt(d.t[i] / 10, d.t[i + 1] / 10) > 0.75) t.push(d.t[i], d.t[i + 1], d.t[i + 2], d.t[i + 3]); d.t = t; }
@@ -1658,7 +1726,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
             if (rr >= 0 && cc >= 0 && rr < NY && cc < NX && Math.hypot((cc + 0.5) * CELL - HW - x, (rr + 0.5) * CELL - HH - z) <= r + CELL / 2) OT[rr * NX + cc] = 0;
         }
         d.t = t; }
-      buildBuildings(d.b); cleanGround(mask); buildTrees(d.t);
+      buildBuildings(d.b, paint); cleanGround(mask); buildTrees(d.t);
       st.parts = d.b.length; st.trees_n = d.t.length / 4; st.ms = Math.round(performance.now() - t0);
       grp.scale.y = ex; grp.visible = true; bGrp.visible = st.buildings; tGrp.visible = st.trees;
       st.ready = true; blockers(); if (VS.op) runViewshed(); if (onCityReady) onCityReady(); fillOpList(); BOOT.done('city');
