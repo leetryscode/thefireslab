@@ -1347,6 +1347,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       const FAC_LOW = [[226, 222, 212], [214, 204, 186], [196, 182, 158], [172, 168, 160], [190, 186, 176], [205, 196, 182], [160, 150, 136]];
       const FAC_TALL = [[238, 233, 218], [225, 229, 226], [223, 204, 183], [206, 215, 220], [230, 218, 203]];
       const OFFICE = [[170, 192, 199], [150, 175, 186], [211, 212, 206], [185, 200, 203]];
+      const bayWidths = [34, 39, 46, 54];   // decimetres, ordinary lanai blocks
       const signature = { [CAPITOL]: [237, 220, 190], [BANK]: [226, 211, 182], [RAINBOW]: [248, 244, 229] };
       for (const [key, list] of sq) {
         const [kx, kz] = key.split(',').map(Number), ox = kx * 10000, oz = kz * 10000;   // mesh origin, dm
@@ -1366,6 +1367,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
           // walls: a facade colour per building (white render, tan, stone, concrete, blue-grey glass; towers lean to
           // white and glass), with a quarter of the roof colour mixed in so neighbours differ
           const wh = Math.imul((b.rgb ^ (yb * 31) ^ (yt * 7919) ^ (b.rings[0].length * 104729)) >>> 0, 2246822519) >>> 0;
+          const lanai = b.style === LANAI, bayWidth = bayWidths[wh >>> 30];
           const FAC = b.home ? HOMES : b.style === GLASS ? OFFICE : hh > 300 ? FAC_TALL : FAC_LOW;
           const fc = signature[b.style] || FAC[wh % FAC.length], fl = 0.92 + ((wh >> 10) & 63) / 63 * 0.16;
           const wr = (fc[0] * 0.75 + R * 0.25) * fl, wg = (fc[1] * 0.75 + G * 0.25) * fl, wb = (fc[2] * 0.75 + Bl * 0.25) * fl;
@@ -1381,10 +1383,23 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
               const c = [lin(wr * (0.455 + 0.65 * sunward)), lin(wg * (0.48 + 0.60 * sunward)), lin(wb * (0.52 + 0.52 * sunward))];
               // Warm end panels on the hotel slab, not on its long balcony elevations.
               if (b.style === RAINBOW && Math.abs(dz) > Math.abs(dx)) { c[1] *= 0.59; c[2] *= 0.38; }
-              const u0 = u % 30000, u1 = u0 + Math.round(len); u += Math.round(len);
+              let u0 = u % 30000, u1 = u0 + Math.round(len), profile = b.style * 4096 + hh;
+              u += Math.round(len);
+              // Fit whole bays between corners. Short returns become solid
+              // piers or punched windows instead of sliced balcony grids.
+              if (lanai || b.style === RAINBOW) {
+                const end = b.style === RAINBOW ? Math.abs(dz) > Math.abs(dx)
+                  : len < Math.min(210, Math.max(b.footprint.x1 - b.footprint.x0, b.footprint.z1 - b.footprint.z0) * 0.46);
+                if (end || len < 32) {
+                  profile = len < 54 || b.style === RAINBOW || (wh & 8) ? 0 : hh;
+                  if (lanai) { c[0] *= 0.88; c[1] *= 0.85; c[2] *= 0.81; }
+                } else {
+                  u0 = 0; u1 = 42 * Math.max(1, Math.round(len / (lanai ? bayWidth : 42)));
+                }
+              }
               for (const [x, y, z, uu, hy] of [[ax, yb, az, u0, 0], [bx, yb, bz, u1, 0], [bx, yt, bz, u1, hh], [ax, yt, az, u0, hh]]) {
                 pos[v * 3] = x; pos[v * 3 + 1] = y; pos[v * 3 + 2] = z; colr.set(c, v * 3);
-                fac[v * 3] = uu; fac[v * 3 + 1] = hy; fac[v * 3 + 2] = b.style * 4096 + hh; v++;
+                fac[v * 3] = uu; fac[v * 3 + 1] = hy; fac[v * 3 + 2] = profile; v++;
               }
               const a = v - 4; ind.set([a, a + 1, a + 2, a, a + 2, a + 3], q); q += 6;
               epos.set([ax, yt + 2, az, bx, yt + 2, bz], e * 3); e += 2;   // roof rim, 0.2 m up
@@ -1628,7 +1643,11 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
           x *= k; y *= k; z *= k;
           if (y < -0.5) y = -0.5 + (y + 0.5) * 0.4;                    // flatter underneath
           p.setXYZ(i, x, y, z);
-          const sh = 0.63 + 0.37 * Math.min(1, Math.max(0, (y + 0.6) / 1.5)); c[i * 3] = c[i * 3 + 1] = c[i * 3 + 2] = sh;
+          // Same three LOD silhouettes. Cooler undersides and uneven sunlit
+          // clusters use the existing colour bytes, not another leaf layer.
+          const top = THREE.MathUtils.clamp((y + 0.6) / 1.5, 0, 1);
+          const sh = 0.54 + 0.52 * top + 0.075 * Math.sin(a * x + b * z + seed);
+          c[i * 3] = sh * (0.88 + 0.24 * top); c[i * 3 + 1] = sh; c[i * 3 + 2] = sh * (1.14 - 0.25 * top);
         }
         g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.computeVertexNormals(); return g;
       }
@@ -1641,7 +1660,12 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
             const pt = (t, side) => { const w = 0.16 * Math.sin(Math.PI * Math.min(1, t * 1.15)) * side, yy = up * t - 0.6 * t * t;
               return [ca * t - sa * w, yy, sa * t + ca * w]; };
             const q = [pt(t0, -1), pt(t1, -1), pt(t1, 1), pt(t0, 1)];
-            for (const k of [0, 1, 2, 0, 2, 3]) { P.push(...q[k]); const sh = 0.6 + 0.4 * (1 - (k === 0 || k === 3 ? t0 : t1)); C.push(sh, sh, sh); }
+            const tone = 0.96 + 0.13 * Math.cos(f * 2.4);
+            for (const k of [0, 1, 2, 0, 2, 3]) {
+              P.push(...q[k]);
+              const t = k === 0 || k === 3 ? t0 : t1, sh = (1 - 0.4 * t) * tone;
+              C.push(sh * (1.12 - t * 0.18), sh, sh * (0.84 + t * 0.22));
+            }
           }
         }
         const g = new THREE.BufferGeometry();
