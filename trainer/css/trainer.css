@@ -570,6 +570,9 @@ a.tb-name:hover { color: var(--brass); }
 .lite #br-dock button:not(.unread) { background: rgba(14, 18, 13, .92); opacity: 1; }
 .lite .tb-tools button[aria-pressed="true"], .lite .seg button[aria-pressed="true"],
 .lite .dmain button[aria-pressed="true"] { background: #423820; color: #ffe094; }
+/* Use faces already loaded by the toolbar. Opening OPs shouldn't fetch another font. */
+.lite .ops .oprow button span:first-child { font: 600 16px/1.15 var(--font-head); letter-spacing: .025em; }
+.lite #w-ops .hint b { font-weight: 400; color: var(--brass); }
 
 /* ===== Phones (2026-11-18). Touch screens only, so the laptop layout is untouched. =====
    Bigger targets, a compact top bar with the panel buttons on one scrolling row, panels as a sheet from the bottom
@@ -625,7 +628,7 @@ a.tb-name:hover { color: var(--brass); }
 @media (pointer: coarse) and (max-width: 700px) {
   .win { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: auto; max-height: 60vh; max-height: 60dvh;
     border-radius: 12px 12px 0 0; border-left: 0; border-right: 0; border-bottom: 0; padding-bottom: env(safe-area-inset-bottom, 0px);
-    box-shadow: 0 -6px 24px rgba(0,0,0,.45); }
+    box-shadow: 0 -3px 8px rgba(0,0,0,.35); }
   .win-h { padding: 4px 6px 4px 14px; }
   .win-b { overscroll-behavior: contain; }
 }

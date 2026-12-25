@@ -6557,8 +6557,12 @@ void main(){
     const SHEET = matchMedia('(pointer: coarse) and (max-width: 700px), (pointer: coarse) and (max-height: 500px)');   // phones: panels are sheets, one at a time
     let saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { saved = {}; }
     if (LITE) for (const k of Object.keys(saved)) saved[k].open = false;   // phones: start with the view clear; the toolbar opens panels
-    const save = () => { try { const o = {}; for (const w of wins) {   // as sheets (phones) the place isn't the panel's own: keep the saved one
-      const sv = SHEET.matches && saved[w.id]; o[w.id] = { x: sv ? sv.x : w.offsetLeft, y: sv ? sv.y : w.offsetTop, open: !w.hidden }; }
+    const save = () => { try { const o = {}, sheet = SHEET.matches; for (const w of wins) {
+      // CSS pins sheets to the viewport. Reading offsets on first open forces a full
+      // synchronous layout and would save sheet coordinates as desktop positions.
+      const x = sheet ? (saved[w.id]?.x ?? parseFloat(w.style.left)) : w.offsetLeft;
+      const y = sheet ? (saved[w.id]?.y ?? parseFloat(w.style.top)) : w.offsetTop;
+      o[w.id] = { x, y, open: !w.hidden }; }
       saved = o; localStorage.setItem(KEY, JSON.stringify(o)); } catch (e) {} };
     let z = 10;
     const tbH = () => topbar.offsetHeight;
@@ -6578,7 +6582,9 @@ void main(){
     function front(w) { w.style.zIndex = ++z; }
     function show(w, on) {
       if (on && SHEET.matches) for (const o of wins) if (o !== w) o.hidden = true;
-      w.hidden = !on; if (on) { front(w); clamp(w, w.offsetLeft, w.offsetTop); } sync(); save();
+      w.hidden = !on;
+      if (on) { front(w); if (!SHEET.matches) clamp(w, w.offsetLeft, w.offsetTop); }
+      sync(); save();
     }
     for (const w of wins) {
       const s = saved[w.id] || defaults(w);
