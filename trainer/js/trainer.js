@@ -6244,15 +6244,16 @@ void main(){
       #wrap{display:flex;flex-direction:column;height:100%}
       #fv{display:block;width:100%;flex:1 1 auto;min-height:0;object-fit:contain;background:#000;cursor:crosshair}
       #hud{position:absolute;top:6px;left:8px;right:8px;display:flex;flex-wrap:wrap;gap:4px 14px;pointer-events:none;text-shadow:0 0 3px #000}
-      #hud b{color:#d6b25a;font-weight:600;margin-right:4px}
-      #bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;border-top:1px solid #2c3a2f}
-      button,input{font:12px ui-monospace,Menlo,Consolas,monospace;color:#e6e9df;background:#141b16;border:1px solid #3a4a3d;border-radius:4px;padding:4px 8px}
-      button[aria-pressed=true]{border-color:#d6b25a;color:#d6b25a}
+      #hud b{color:#e4bf72;font-weight:600;margin-right:4px}
+      #bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;border-top:1px solid #526354;background:#111915}
+      button,input{font:12px ui-monospace,Menlo,Consolas,monospace;color:#f0f2e9;background:#1b2620;border:1px solid #526354;border-radius:4px;padding:4px 8px}
+      button[aria-pressed=true]{border-color:#e4bf72;color:#ffe09d;background:#403823}
+      button:focus-visible,input:focus-visible{outline:2px solid #e4bf72;outline-offset:1px}
       button:disabled{opacity:.4} [hidden]{display:none!important}
       #f-strike{border-color:#c8402c;color:#ffb3a5;font-weight:600} #f-strike.armed{background:#5a1a10}
       #f-abort{border-color:#d6b25a;color:#d6b25a;font-weight:600}
       #f-note{flex:1 1 160px}
-      #f-msg{color:#9aa39a;flex-basis:100%;min-height:1.2em}
+      #f-msg{color:#b7c2b3;flex-basis:100%;min-height:1.2em}
       .sep{width:1px;height:20px;background:#2c3a2f}
       body.watch #bar button:not(#f-mark),body.watch #f-pp{opacity:.35}
       #m-track{border-color:#d6b25a;color:#ffd24a;font-weight:600} #m-track.pick{background:#4a3c12} #fv.pick{cursor:cell}
@@ -6260,7 +6261,7 @@ void main(){
       #m-sensor{display:inline-flex;border:1px solid #6a7a6d;border-radius:14px;padding:2px;background:#070a08}
       #m-sensor button{border:0;border-radius:11px;padding:3px 12px;font-weight:700;letter-spacing:.06em;background:transparent;color:#8a948b}
       #m-sensor button[aria-pressed=true]{background:#e6e9df;color:#0b0f0c}
-      #m-sensor #m-ir[aria-pressed=true]{background:#fff;color:#000;box-shadow:0 0 8px rgba(255,255,255,.55)}
+      #m-sensor #m-ir[aria-pressed=true]{background:#fff;color:#000}
     </style></head><body${FEED_TOUCH ? ' class="touch"' : ''}><div id="wrap">
       <div style="position:relative;flex:1 1 auto;min-height:0;display:flex"><canvas id="fv" width="${FEED_W}" height="${FEED_H}"></canvas>
       <div id="hud"><span><b>UAS</b><span id="h-name"></span></span><span><b>MODE</b><span id="h-mode"></span></span><span><b>POS</b><span id="h-pos"></span></span><span><b>ALT</b><span id="h-alt"></span></span>
@@ -6929,6 +6930,11 @@ void main(){
 
       body.innerHTML = '<nav class="rnav">' + sec.map(s => `<a href="#r-${s[0]}">${s[1]}</a>`).join('') + '</nav>' +
         sec.map(s => `<section id="r-${s[0]}"><h3>${s[1]}</h3>${s[2]}</section>`).join('');
+      // Keep horizontal scrolling local to each wide table, not the whole dialog.
+      for (const table of body.querySelectorAll('table.rt')) {
+        const wrap = document.createElement('div'); wrap.className = 'rt-scroll';
+        table.before(wrap); wrap.appendChild(table);
+      }
       for (const a of body.querySelectorAll('.rnav a')) a.addEventListener('click', e => { e.preventDefault(); body.querySelector(a.getAttribute('href')).scrollIntoView({ block: 'start' }); });
     }
     let built = false;   // built once per page load: the example table runs ~50 trajectory solutions
