@@ -5914,11 +5914,178 @@ void main(){
         }
         g.strokeStyle = 'rgba(230,233,223,.85)'; g.lineWidth = 1.5; const X = FEED_W / 2, Y = FEED_H / 2;
         g.beginPath(); g.moveTo(X - 30, Y); g.lineTo(X - 8, Y); g.moveTo(X + 8, Y); g.lineTo(X + 30, Y); g.moveTo(X, Y - 30); g.lineTo(X, Y - 8); g.moveTo(X, Y + 8); g.lineTo(X, Y + 30); g.stroke();
+        paintHud(d, g);
         trackBox(d, g);
         hud(d);
       }
       rr = (rr + n) % Math.max(1, open.length);
       renderer.setScissorTest(false); renderer.setViewport(0, 0, cw, ch); hideForFeed(false, kept);
+    }
+    // overlay (2026-12-25): 2D chrome on the copied frame — heading tape (sensor + airframe), look-down
+    // ladder, altitude + VSI, a small attitude ball, north arrow. No extra 3D; the feed already paid for the picture.
+    const HUD_INK = '#e6e9df', HUD_GOLD = '#d6b25a', HUD_HOT = '#ff8a73';
+    const hudN = new THREE.Vector3();
+    // grid heading: +X is east, +Z is south (northing is CN − z), so 0 rad is south. 000 on the tape is grid north.
+    const toHdg = r => { let d = 180 - r * 180 / Math.PI; d %= 360; return d < 0 ? d + 360 : d; };
+    const wrap180 = d => { d %= 360; if (d > 180) d -= 360; if (d < -180) d += 360; return d; };
+    function hudTxt(g, s, x, y, col) {
+      g.strokeStyle = 'rgba(0,0,0,.85)'; g.lineWidth = 3; g.lineJoin = 'round';
+      g.strokeText(s, x, y); g.fillStyle = col || HUD_INK; g.fillText(s, x, y);
+    }
+    function hudStroke(g, col, w, path) {
+      g.beginPath(); path(); g.strokeStyle = 'rgba(0,0,0,.7)'; g.lineWidth = w + 1.8; g.stroke();
+      g.beginPath(); path(); g.strokeStyle = col; g.lineWidth = w; g.stroke();
+    }
+    function paintHud(d, g) {
+      const fly = d.state === 'fly' || d.state === 'falling', T = TYPES[d.type];
+      const X = FEED_W / 2, Y = FEED_H / 2, t = simT();
+      const agl = d.pos.y - gy(d.pos.x, d.pos.z), aglFt = agl / FT, mslFt = (heightAt(d.pos.x, d.pos.z) + agl) / FT;
+      if (d.hudAltT == null || t < d.hudAltT) { d.hudAlt = aglFt; d.hudAltT = t; d.vsi = 0; }
+      else if (t > d.hudAltT) {
+        const dt = t - d.hudAltT, raw = (aglFt - d.hudAlt) / dt * 60;
+        d.vsi += (raw - d.vsi) * Math.min(1, dt * 2.5); d.hudAlt = aglFt; d.hudAltT = t;
+      }
+      const look = toHdg(d.cam.az), ac = toHdg(d.hdg), elDeg = d.cam.el * 180 / Math.PI;
+      const mode = d.state === 'falling' ? 'NO POWER' : !fly ? (d.state === 'dead' ? 'LOST' : 'RECOVERED')
+        : d.task.kind === 'strike' ? 'TERMINAL' : d.task.kind === 'recover' ? 'RTB' : d.cam.mode.toUpperCase();
+      const left = Math.max(0, T.endur - (t - d.t0)), spi = d.state === 'fly' ? d.spi : null;
+      const modeCol = (d.task.kind === 'strike' || d.state === 'falling') ? HUD_HOT : HUD_GOLD;
+      g.save(); g.font = '600 12px monospace'; g.textBaseline = 'alphabetic';
+      g.textAlign = 'left';
+      hudTxt(g, d.name, 10, 16);
+      g.font = '700 13px monospace'; hudTxt(g, mode, 10, 32, modeCol);
+      g.font = '600 11px monospace'; hudTxt(g, d.ir ? 'IR WHT' : 'TV', 10, 46, d.ir ? '#fff' : HUD_INK);
+      hudTxt(g, 'AC  ' + String(Math.round(ac) % 360).padStart(3, '0'), 10, 62, HUD_GOLD);
+      if (NET.room) hudTxt(g, 'FLY  ' + (flier(d) ? (flier(d) === NET.cs ? 'YOU' : flier(d)) : NET.host ? 'YOU' : 'INSTRUCTOR'), 10, 78, HUD_GOLD);
+      g.textAlign = 'right';
+      hudTxt(g, 'T+' + fmt(t), FEED_W - 10, 16);
+      hudTxt(g, 'END  ' + (fly ? fmt(left) : '—'), FEED_W - 10, 32, fly && left < 300 ? HUD_HOT : HUD_INK);
+      g.textAlign = 'left';
+      hudTxt(g, 'POS  ' + (fly ? gridAt(d.pos.x, d.pos.z) : '—'), 10, FEED_H - 28);
+      hudTxt(g, 'FOV  ' + d.cam.fov.toFixed(1) + '°', 10, FEED_H - 12);
+      g.textAlign = 'right';
+      hudTxt(g, 'SPI  ' + (fly && spi ? gridAt(spi.x, spi.z) : '—'), FEED_W - 10, FEED_H - 28);
+      hudTxt(g, 'RNG  ' + (fly && spi ? (spi.distanceTo(d.pos) / 1000).toFixed(2) + ' km' : '—'), FEED_W - 10, FEED_H - 12);
+
+      // heading tape: centred on sensor look; gold caret is airframe heading
+      const tw = 300, pxd = 2.5, ty = 10, th = 22;
+      g.save(); g.beginPath(); g.rect(X - tw / 2, ty - 2, tw, th + 14); g.clip();
+      hudStroke(g, HUD_INK, 1.15, () => { g.moveTo(X - tw / 2, ty + th); g.lineTo(X + tw / 2, ty + th); });
+      g.font = '600 11px monospace'; g.textAlign = 'center';
+      const h0 = Math.floor((look - tw / 2 / pxd) / 5) * 5;
+      hudStroke(g, HUD_INK, 1.1, () => {
+        for (let h = h0; h <= look + tw / 2 / pxd + 5; h += 5) {
+          const hd = ((h % 360) + 360) % 360, x = X + wrap180(hd - look) * pxd, major = hd % 10 === 0;
+          g.moveTo(x, ty + th); g.lineTo(x, ty + th - (major ? 10 : 5));
+        }
+      });
+      const n0 = Math.ceil((look - tw / 2 / pxd) / 10) * 10;
+      for (let h = n0; h <= look + tw / 2 / pxd + 10; h += 10) {
+        const hd = ((h % 360) + 360) % 360, x = X + wrap180(hd - look) * pxd;
+        const lab = hd === 0 ? 'N' : hd === 90 ? 'E' : hd === 180 ? 'S' : hd === 270 ? 'W' : String(hd).padStart(3, '0');
+        hudTxt(g, lab, x, ty + 10);
+      }
+      const acOff = wrap180(ac - look), acSpan = tw / 2 / pxd, acx = X + clamp(acOff, -acSpan, acSpan) * pxd;
+      g.fillStyle = HUD_GOLD; g.strokeStyle = 'rgba(0,0,0,.8)'; g.lineWidth = 1.5;
+      g.beginPath();
+      if (Math.abs(acOff) > acSpan) {           // airframe heading is off the tape: a gold arrow at that edge
+        const s = acOff > 0 ? 1 : -1;
+        g.moveTo(acx + s * 7, ty + th - 5); g.lineTo(acx, ty + th - 10); g.lineTo(acx, ty + th); g.closePath();
+      } else {
+        g.moveTo(acx, ty + th); g.lineTo(acx - 6, ty + th - 9); g.lineTo(acx + 6, ty + th - 9); g.closePath();
+      }
+      g.fill(); g.stroke();
+      g.restore();
+      hudStroke(g, HUD_INK, 1.3, () => { g.moveTo(X, ty + th); g.lineTo(X - 5, ty + th + 7); g.lineTo(X + 5, ty + th + 7); g.closePath(); });
+      const hs = String(Math.round(look) % 360).padStart(3, '0');
+      g.font = '700 13px monospace'; g.textAlign = 'center';
+      const hw = g.measureText(hs).width;
+      hudStroke(g, HUD_INK, 1.1, () => { g.rect(X - hw / 2 - 5, ty + th + 10, hw + 10, 16); });
+      hudTxt(g, hs, X, ty + th + 22);
+      g.font = '600 9px monospace'; hudTxt(g, 'LOOK', X, ty + th + 36);
+
+      // look-down ladder (sensor elevation), left
+      const pxEl = 3.2, ph = 176, py0 = Y + 8, elx = 36;
+      g.save(); g.beginPath(); g.rect(elx - 30, py0 - ph / 2, 62, ph); g.clip();
+      hudStroke(g, HUD_INK, 1.1, () => {
+        g.moveTo(elx, py0 - ph / 2); g.lineTo(elx, py0 + ph / 2);
+        const e0 = Math.floor((elDeg - ph / 2 / pxEl) / 5) * 5;
+        for (let e = e0; e <= elDeg + ph / 2 / pxEl + 5; e += 5) {
+          const y = py0 - (e - elDeg) * pxEl, major = e % 10 === 0;
+          g.moveTo(elx, y); g.lineTo(elx + (major ? 8 : 4), y);
+        }
+      });
+      g.font = '600 10px monospace'; g.textAlign = 'right';
+      const e0 = Math.floor((elDeg - ph / 2 / pxEl) / 10) * 10;
+      for (let e = e0; e <= elDeg + ph / 2 / pxEl + 10; e += 10) hudTxt(g, String(e), elx - 4, py0 - (e - elDeg) * pxEl + 3);
+      g.restore();
+      const els = (elDeg >= 0 ? '+' : '') + Math.round(elDeg) + '°';
+      g.font = '700 12px monospace'; g.textAlign = 'center';
+      const elw = g.measureText(els).width;
+      hudStroke(g, HUD_INK, 1.1, () => { g.rect(elx + 26 - elw / 2 - 4, py0 - 8, elw + 8, 16); });
+      hudTxt(g, els, elx + 26, py0 + 4);
+      g.font = '600 9px monospace'; hudTxt(g, 'EL', elx + 26, py0 + ph / 2 + 14);
+
+      // altitude tape (AGL ft) + VSI, right
+      const pxFt = 0.4, ah = 176, ay0 = Y + 8, alx = FEED_W - 36;
+      g.save(); g.beginPath(); g.rect(alx - 56, ay0 - ah / 2, 78, ah); g.clip();
+      hudStroke(g, HUD_INK, 1.1, () => {
+        g.moveTo(alx, ay0 - ah / 2); g.lineTo(alx, ay0 + ah / 2);
+        const a0 = Math.floor((aglFt - ah / 2 / pxFt) / 50) * 50;
+        for (let a = a0; a <= aglFt + ah / 2 / pxFt + 50; a += 50) {
+          const y = ay0 - (a - aglFt) * pxFt, major = a % 100 === 0;
+          g.moveTo(alx, y); g.lineTo(alx - (major ? 8 : 4), y);
+        }
+      });
+      g.font = '600 10px monospace'; g.textAlign = 'right';
+      const a0 = Math.floor((aglFt - ah / 2 / pxFt) / 100) * 100;
+      for (let a = a0; a <= aglFt + ah / 2 / pxFt + 100; a += 100) hudTxt(g, String(Math.round(a)), alx - 10, ay0 - (a - aglFt) * pxFt + 3);
+      g.restore();
+      const as = String(Math.round(aglFt / 10) * 10);
+      g.font = '700 12px monospace'; g.textAlign = 'center';
+      const aw = g.measureText(as).width;
+      hudStroke(g, HUD_INK, 1.1, () => { g.rect(alx - 18 - aw / 2 - 4, ay0 - 8, aw + 8, 16); });
+      hudTxt(g, as, alx - 18, ay0 + 4);
+      g.font = '600 9px monospace'; hudTxt(g, 'AGL', alx - 18, ay0 + ah / 2 + 14);
+      hudTxt(g, Math.round(mslFt).toLocaleString('en-US') + ' MSL', alx - 18, ay0 + ah / 2 + 26);
+      const vsiX = alx - 58, vsiH = 64, vsiN = clamp(d.vsi, -2000, 2000), vsiY = ay0 - (vsiN / 2000) * (vsiH / 2);
+      hudStroke(g, HUD_INK, 1.05, () => { g.moveTo(vsiX, ay0 - vsiH / 2); g.lineTo(vsiX, ay0 + vsiH / 2); });
+      g.fillStyle = Math.abs(d.vsi) > 80 ? HUD_GOLD : HUD_INK;
+      g.beginPath(); g.moveTo(vsiX + 1, vsiY); g.lineTo(vsiX - 7, vsiY - 4); g.lineTo(vsiX - 7, vsiY + 4); g.closePath(); g.fill();
+      g.font = '600 9px monospace'; g.textAlign = 'center';
+      const vs = Math.round(d.vsi / 10) * 10;
+      hudTxt(g, (vs > 0 ? '+' : '') + vs, vsiX - 2, ay0 + vsiH / 2 + 12, Math.abs(vs) > 80 ? HUD_GOLD : HUD_INK);
+      hudTxt(g, 'FPM', vsiX - 2, ay0 + vsiH / 2 + 22);
+
+      // attitude ball: airframe pitch/roll (level on orbit; noses down in a terminal dive)
+      const ax = 70, ay = FEED_H - 86, ar = 26;
+      const pitchAero = -(d.pitch || 0), roll = (d.state === 'falling' && d.fall) ? d.fall.roll : 0;
+      g.save(); g.beginPath(); g.arc(ax, ay, ar, 0, Math.PI * 2); g.clip();
+      g.translate(ax, ay); g.rotate(-roll);
+      const pOff = clamp(pitchAero * 180 / Math.PI, -40, 40) * 0.65;
+      g.fillStyle = 'rgba(50,90,140,.4)'; g.fillRect(-ar * 3, -ar * 3, ar * 6, ar * 3 + pOff);
+      g.fillStyle = 'rgba(90,65,35,.4)'; g.fillRect(-ar * 3, pOff, ar * 6, ar * 3);
+      hudStroke(g, HUD_INK, 1.15, () => { g.moveTo(-ar * 2, pOff); g.lineTo(ar * 2, pOff); });
+      g.restore();
+      hudStroke(g, HUD_INK, 1.2, () => { g.arc(ax, ay, ar, 0, Math.PI * 2); });
+      hudStroke(g, HUD_GOLD, 1.35, () => { g.moveTo(ax - 14, ay); g.lineTo(ax - 4, ay); g.moveTo(ax + 4, ay); g.lineTo(ax + 14, ay); g.moveTo(ax, ay); g.lineTo(ax, ay + 5); });
+
+      // north arrow: upper-right, below END and left of the alt tape. Shaft points toward grid north in the picture.
+      hudN.set(0, 0, -1).transformDirection(d.cam3.matrixWorldInverse);
+      const nxy = Math.hypot(hudN.x, hudN.y);
+      if (nxy > 0.12) {
+        const nang = Math.atan2(hudN.x, hudN.y), s = Math.sin(nang), c = Math.cos(nang);
+        const cx = FEED_W - 108, cy = 112, len = 54, head = 15, tail = 18;
+        const tipx = cx + s * len, tipy = cy - c * len;
+        const hx = cx + s * (len - head), hy = cy - c * (len - head);
+        const px = c * 7.5, py = s * 7.5;
+        hudStroke(g, HUD_INK, 2.6, () => { g.moveTo(cx - s * tail, cy + c * tail); g.lineTo(hx, hy); });
+        g.fillStyle = HUD_INK; g.strokeStyle = 'rgba(0,0,0,.85)'; g.lineWidth = 1.6;
+        g.beginPath(); g.moveTo(tipx, tipy); g.lineTo(hx - px, hy - py); g.lineTo(hx + px, hy + py); g.closePath(); g.fill(); g.stroke();
+        g.font = '700 13px monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+        hudTxt(g, 'N', cx + s * (len + 14), cy - c * (len + 14));
+      }
+      g.restore();
     }
     // track box (Lee, 2026-11-15): gold corner brackets round the tracked vehicle, sized to it; red once the dive is committed
     const tbV = new THREE.Vector3();
@@ -5941,22 +6108,10 @@ void main(){
       g.fillText((hot ? 'TERMINAL ' : 'TRK ') + String(d.tbN).padStart(2, '0'), x - h, y - h - 6); g.restore();
     }
     function hud(d) {
-      const w = d.feed; if (!w || w.closed) return; const doc = w.document, T = TYPES[d.type];
+      const w = d.feed; if (!w || w.closed) return; const doc = w.document;
       if ((d.hudN = (d.hudN || 0) + 1) % 6) return;
-      const fly = d.state === 'fly' || d.state === 'falling', left = Math.max(0, T.endur - (simT() - d.t0)), spi = d.state === 'fly' ? d.spi : null;
-      doc.getElementById('h-name').textContent = d.name;
-      doc.getElementById('h-mode').textContent = d.state === 'falling' ? 'NO POWER' : !fly ? (d.state === 'dead' ? 'LOST' : 'RECOVERED') : d.task.kind === 'strike' ? 'TERMINAL' : d.task.kind === 'recover' ? 'RTB' : d.cam.mode.toUpperCase();
-      const agl = d.pos.y - gy(d.pos.x, d.pos.z);       // true metres above ground (the scene may be height-exaggerated)
-      doc.getElementById('h-pos').textContent = fly ? gridAt(d.pos.x, d.pos.z) : '—';
-      doc.getElementById('h-alt').textContent = fly ? ftStr(agl) + ' AGL · ' + ftStr(heightAt(d.pos.x, d.pos.z) + agl) + ' MSL' : '—';
-      doc.getElementById('h-spi').textContent = fly && spi ? gridAt(spi.x, spi.z) : '—';
-      doc.getElementById('h-rng').textContent = fly && spi ? (spi.distanceTo(d.pos) / 1000).toFixed(2) + ' km' : '—';
-      doc.getElementById('h-fov').textContent = d.cam.fov.toFixed(1) + '°';
-      doc.getElementById('h-end').textContent = fly ? fmt(left) : '—';
-      doc.getElementById('h-end').style.color = fly && left < 300 ? '#ff8a73' : '';   // last 5 minutes in red
-      doc.getElementById('h-t').textContent = 'T+' + fmt(simT());
-      if (NET.room) { doc.getElementById('h-ctlw').hidden = false; doc.getElementById('h-ctl').textContent = flier(d) ? (flier(d) === NET.cs ? 'YOU' : flier(d)) : NET.host ? 'YOU (free)' : 'INSTRUCTOR';
-        doc.body.classList.toggle('watch', !mine(d)); }
+      const fly = d.state === 'fly' || d.state === 'falling';
+      if (NET.room) doc.body.classList.toggle('watch', !mine(d));
       for (const m of ['scan', 'stare', 'track']) doc.getElementById('m-' + m).setAttribute('aria-pressed', String(d.cam.mode === m || (m === 'track' && !!d.pickTrack)));
       doc.getElementById('m-ir').setAttribute('aria-pressed', String(!!d.ir)); doc.getElementById('m-tv').setAttribute('aria-pressed', String(!d.ir));
       doc.getElementById('m-track').classList.toggle('pick', !!d.pickTrack); doc.getElementById('fv').classList.toggle('pick', !!d.pickTrack);
@@ -5972,7 +6127,6 @@ void main(){
     const FEED_HTML = (name, T) => `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${name} — UAS feed</title><style>
       html,body{margin:0;background:#0b0f0c;color:#e6e9df;font:13px ui-monospace,Menlo,Consolas,monospace;height:100%}
       #fv{touch-action:none}
-      body.touch #hud{right:58px;font-size:12px;gap:2px 10px}
       body.touch #bar{gap:6px;padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px))}
       body.touch button,body.touch input{font-size:14px;min-height:40px;padding:6px 12px}
       body.touch #m-sensor button{min-height:34px;padding:4px 16px}
@@ -5985,8 +6139,6 @@ void main(){
       @media (max-width:700px){body.touch #bar{gap:5px} body.touch button{padding:6px 10px} body.touch #f-msg{line-height:1.35}}
       #wrap{display:flex;flex-direction:column;height:100%}
       #fv{display:block;width:100%;flex:1 1 auto;min-height:0;object-fit:contain;background:#000;cursor:crosshair}
-      #hud{position:absolute;top:6px;left:8px;right:8px;display:flex;flex-wrap:wrap;gap:4px 14px;pointer-events:none;text-shadow:0 0 3px #000}
-      #hud b{color:#d6b25a;font-weight:600;margin-right:4px}
       #bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;border-top:1px solid #2c3a2f}
       button,input{font:12px ui-monospace,Menlo,Consolas,monospace;color:#e6e9df;background:#141b16;border:1px solid #3a4a3d;border-radius:4px;padding:4px 8px}
       button[aria-pressed=true]{border-color:#d6b25a;color:#d6b25a}
@@ -6004,10 +6156,7 @@ void main(){
       #m-sensor button[aria-pressed=true]{background:#e6e9df;color:#0b0f0c}
       #m-sensor #m-ir[aria-pressed=true]{background:#fff;color:#000;box-shadow:0 0 8px rgba(255,255,255,.55)}
     </style></head><body${FEED_TOUCH ? ' class="touch"' : ''}><div id="wrap">
-      <div style="position:relative;flex:1 1 auto;min-height:0;display:flex"><canvas id="fv" width="${FEED_W}" height="${FEED_H}"></canvas>
-      <div id="hud"><span><b>UAS</b><span id="h-name"></span></span><span><b>MODE</b><span id="h-mode"></span></span><span><b>POS</b><span id="h-pos"></span></span><span><b>ALT</b><span id="h-alt"></span></span>
-      <span><b>SPI</b><span id="h-spi"></span></span><span><b>RNG</b><span id="h-rng"></span></span><span><b>FOV</b><span id="h-fov"></span></span>
-      <span><b>END</b><span id="h-end"></span></span><span id="h-t"></span><span id="h-ctlw" hidden><b>FLOWN BY</b><span id="h-ctl"></span></span></div></div>
+      <div style="position:relative;flex:1 1 auto;min-height:0;display:flex"><canvas id="fv" width="${FEED_W}" height="${FEED_H}"></canvas></div>
       <div id="bar">
         <div id="m-sensor" role="group" aria-label="Sensor"><button id="m-tv" title="Daylight colour camera">TV</button><button id="m-ir" title="Thermal (white-hot): vehicles, people and drones glow">IR</button></div>
         <span class="sep"></span><button id="m-scan" title="Hands-off sweep of the orbit area">Scan</button>
@@ -6600,7 +6749,8 @@ void main(){
           'Flight is automatic (orbit, route, scan); no manual flying. No drone-to-drone handoff.',
           'Camera sight lines stop at buildings and terrain: stare, SPI, marks and prepoint land on the first roof, wall or slope.',
           'Track holds through up to 2 s of masking, then drops ("Track lost: target masked"). Shift-click locks only a vehicle the camera can see.',
-          'Feeds always show buildings, trees and the enemy, whatever the instructor\'s Display switches say.'])}`]);
+          'Feeds always show buildings, trees and the enemy, whatever the instructor\'s Display switches say.',
+          'Feed chrome (heading tape with sensor look and airframe heading, look-down ladder, altitude, VSI, attitude ball, north arrow) is drawn in 2D on the copied video — no extra 3D pass. Headings are grid north. Training overlay, not a real ground station.'])}`]);
 
       sec.push(['opfor', 'Enemy vehicles', `
         ${tbl(['Type', 'L × W × H m', 'Land', 'Water', 'Gap', 'Damage class', 'Notes'],
