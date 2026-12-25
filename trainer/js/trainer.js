@@ -1885,6 +1885,11 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
         }
         pts.push([f[f.length - 2] / 10, f[f.length - 1] / 10, kerb && crossings.has(key(f[f.length - 2], f[f.length - 1]))]);
         if (pts.length < 2) continue;
+        // Kaka'ako's parallel freight lanes are mapped as 4 m service
+        // roads ~3 m apart. Paint the ribbons themselves, not below them.
+        const freight = cls === 2 && wd === 40 && f.length === 4 &&
+          pts.every(([x, z]) => x > -3610 && x < -3270 && z > -795 && z < -428) &&
+          Math.hypot(f[2] - f[0], f[3] - f[1]) > 420;
         let last = v, along = 0;
         for (let k = 0; k < pts.length; k++) {
           if (k) along += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
@@ -1895,7 +1900,12 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
           const across = kerb ? [[hw, KERB, -0.04, 1.5], [ai, KERB, -0.04, 1.5], [ai, ASPH[cls], 0, 1], [-ai, ASPH[cls], 0, -1], [-ai, KERB, -0.04, -1.5], [-hw, KERB, -0.04, -1.5]]
                               : [[hw, ASPH[cls], 0, 1], [-hw, ASPH[cls], 0, -1]];
           const here = v;
-          for (const [o, c, dy, a] of across) { P.push(x + px * o, y + lift + dy, z + pz * o); C.push(c[0], c[1], c[2]); RA.push(a, along, ai); v++; }
+          for (const [o, c, dy, a] of across) {
+            P.push(x + px * o, y + lift + dy, z + pz * o); C.push(c[0], c[1], c[2]);
+            if (freight) RA.push(a + 0.86, along / 12, 0);
+            else RA.push(a, along, ai);
+            v++;
+          }
           if (k) {
             for (const j of kerb ? [0, 2, 4] : [0]) {
               let s = last + j, t = here + j;
@@ -1957,14 +1967,18 @@ float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
 ` + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
   {
     float px = max(length(fwidth(vRW)), 0.01), a = abs(vRA.x), hw = max(abs(vRA.z), 0.5);
+    vec2 bayPx = fwidth(vRA.xy) * vec2(2.4, 2.7);
     float fine = 1.0 - smoothstep(0.15, 0.6, px), mid = 1.0 - smoothstep(0.8, 3.0, px);
     // Skip all noise when the road is subpixel.
     float grain = 0.5;
     if (fine > 0.0) grain = mix(0.5, rnoise(vRW * 2.2), fine);
     if (vRA.z == 0.0) {
       float divider = abs(fract(vRA.y + 0.5) - 0.5) * 2.7;
-      float stripe = min(divider, abs(vRA.x - 0.86) * 2.4);
-      float paint = (1.0 - smoothstep(0.03, 0.085 + px * 0.55, stripe)) * (1.0 - smoothstep(0.18, 0.85, px));
+      // Filter across each stripe, not along its length at a grazing angle.
+      vec2 stripe = vec2(abs(vRA.x - 0.86) * 2.4, divider);
+      vec2 ink = (1.0 - smoothstep(vec2(0.03), 0.085 + bayPx * 0.55, stripe))
+        * (1.0 - smoothstep(vec2(0.16), vec2(1.12), bayPx)) / (1.0 + 2.4 * bayPx);
+      float paint = max(ink.x, ink.y);
       diffuseColor.rgb = mix(diffuseColor.rgb * (0.90 + grain * 0.20), vec3(0.62, 0.60, 0.51), paint * 0.76);
     } else if (a > 1.01) {                                 // jointed concrete kerb
       float joint = 1.0 - smoothstep(0.01, 0.045 + px, abs(fract(vRA.y / 2.4) - 0.5) * 2.4);
@@ -1996,7 +2010,40 @@ float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       window.__roadsStat = { roads: d.r.length, verts: v, tris: I.length / 3, bays };
       ROADNET = buildRoadNet(d.r);
       if (onRoadNet) onRoadNet(); BOOT.done('roads');
+      addSurfacePaint().catch(err => console.warn('Optional surface paint unavailable', err));
     })();
+    // One indexed, non-pickable layer under Hybrid. Never part of the road
+    // network, depth buffer, visibility calculations or boot dependencies.
+    async function addSurfacePaint() {
+      const bytes = await load('surfaces.bin');
+      const raw = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+      const [n, count] = new Uint32Array(raw, 0, 2);
+      const xz = new Int16Array(raw, 8, n * 4), packed = new Uint16Array(raw, 8, n * 4);
+      const indices = new Uint16Array(raw, 8 + n * 8, count);
+      const pos = new Float32Array(n * 3), uv = new Uint16Array(n * 2);
+      for (let i = 0; i < n; i++) {
+        const x = xz[i * 4] / 5, z = xz[i * 4 + 1] / 5;
+        // Match PlaneGeometry's diagonal exactly, including on sloping fields.
+        const u = (x + HW) / CELL - 0.5, v = (z + HH) / CELL - 0.5;
+        const c = Math.floor(u), r = Math.floor(v), a = r * NX + c, s = u - c, t = v - r;
+        const y = s + t <= 1 ? HG[a] * (1 - s - t) + HG[a + 1] * s + HG[a + NX] * t
+          : HG[a + NX + 1] * (s + t - 1) + HG[a + 1] * (1 - t) + HG[a + NX] * (1 - s);
+        pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
+        uv[i * 2] = packed[i * 4 + 2]; uv[i * 2 + 1] = packed[i * 4 + 3];
+      }
+      const url = URL.createObjectURL(new Blob([raw.slice(8 + n * 8 + count * 2)], { type: 'image/png' }));
+      let map;
+      try { map = await new THREE.TextureLoader().loadAsync(url); } finally { URL.revokeObjectURL(url); }
+      map.flipY = false; map.encoding = THREE.sRGBEncoding;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2, true));
+      g.setIndex(new THREE.BufferAttribute(indices.slice(), 1));
+      const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+      mesh.name = 'surface paint'; mesh.renderOrder = 2; mesh.raycast = () => {};
+      grp.add(mesh); window.__roadsStat.paintTris = count / 3;
+    }
     return { grp };
   })();
   { const tb = document.getElementById('tg-bldg'), tt = document.getElementById('tg-trees');
