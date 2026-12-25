@@ -228,8 +228,7 @@ body.qf-armed::after { content: ''; position: fixed; inset: 0; pointer-events: n
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
   padding: calc(8px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px));
   background: #111915; border-bottom: 1px solid #526354; }
-.tb-name { display: inline-flex; gap: 7px; align-items: center; font: 700 16px var(--font-head); letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; }
-.tb-name svg { color: var(--brass); }
+.tb-name { font: 700 16px var(--font-head); letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; }
 .tb-clock, .tb-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .tb-right { margin-left: auto; }
 .tb-right[hidden] { display: none; }
@@ -489,9 +488,6 @@ a.tb-name:hover { color: var(--brass); }
 #welcome[hidden] { display: none; }
 .wl-card { width: min(640px, 100%); min-width: 0; background: #151e19; border: 1px solid #5f6e60; border-radius: 9px;
   box-shadow: 0 12px 40px rgba(0,0,0,.5); padding: 20px; display: grid; gap: 16px; }
-.wl-scene { position: relative; isolation: isolate; background: #223932; padding: 25px 20px; margin: -20px -20px 0; border-radius: 8px 8px 0 0; overflow: hidden; }
-.wl-scene svg, .wl-scene::after { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; }
-.wl-scene::after { content: ""; background: linear-gradient(90deg, #11211e 4%, rgba(17,33,30,.88) 35%, transparent 78%); }
 .wl-place { font: 500 12px var(--font-mono); color: #f2d294; letter-spacing: .06em; text-transform: uppercase; }
 .wl-card h1 { font-size: clamp(26px, 5vw, 34px); margin-top: 3px; }
 #wl-main { display: grid; gap: 12px; }
@@ -518,8 +514,6 @@ a.tb-name:hover { color: var(--brass); }
 @media (max-width: 560px) {
   .wl-row { grid-template-columns: 1fr; }
   .wl-card { padding: 16px; }
-  .wl-scene { margin: -16px -16px 0; padding: 21px 16px; }
-  .wl-scene::after { background: linear-gradient(90deg, #11211e, rgba(17,33,30,.8) 56%, rgba(17,33,30,.15)); }
   .wl-place { font-size: 10px; }
 }
 #host-btn { border-color: var(--brass); color: var(--brass); white-space: nowrap; }
@@ -588,8 +582,7 @@ a.tb-name:hover { color: var(--brass); }
 
   /* top bar: name, badge and clock on one line; the timeline; then every panel button on one row that scrolls sideways */
   #topbar { gap: 6px 8px; padding: calc(6px + env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) 6px max(8px, env(safe-area-inset-left, 0px)); }
-  .tb-name { font-size: 14px; gap: 4px; }
-  .tb-name svg { width: 21px; }
+  .tb-name { font-size: 14px; }
   .tb-clock { gap: 6px; flex-wrap: nowrap; }
   .tb-clock button { min-height: 34px; padding: 4px 9px; }
   .tb-play { min-width: 58px; }
@@ -619,7 +612,6 @@ a.tb-name:hover { color: var(--brass); }
   .win-h { cursor: default; }
 }
 @media (max-width: 365px) {
-  .tb-name svg { display: none; }
   .tb-clock button { padding-inline: 6px; }
   .tb-right button { min-width: 33px; padding-inline: 3px; font-size: 14px; }
   .ops .oprow button { padding-inline: 6px; }
