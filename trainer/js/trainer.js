@@ -1250,15 +1250,33 @@ vec3 gradeGround(vec3 base, vec3 lit){
   }`);
       };
       const roofMat = new THREE.MeshLambertMaterial({ map: tex, color: new THREE.Color(1.08, 1.08, 1.06) });   // Photo roofs: a touch brighter than the ground
-      // Plain roofs: one tone per building (its photo colour, toned and varied), mottled in world space so it isn't flat
+      // Plain roofs: weathered membrane sheets. Resolve seams only at rooftop scale;
+      // use one broad noise octave instead of two, with no roof texture or extra mesh.
       const plainMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+      plainMat.extensions = { derivatives: true };
       plainMat.onBeforeCompile = sh => {
         sh.vertexShader = 'varying vec2 vW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vW = (modelMatrix * vec4(transformed, 1.0)).xz;');
         sh.fragmentShader = `varying vec2 vW;
 float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
-` + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb *= 0.9 + 0.12 * vnoise(vW * 0.35) + 0.08 * vnoise(vW * 0.06);');
+` + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+  {
+    vec2 px = fwidth(vW);
+    float footprint = max(px.x, px.y);
+    if (footprint < 5.0) {
+      float wear = vnoise(vW * 0.16) - 0.5;
+      diffuseColor.rgb *= 1.0 + 0.24 * wear * (1.0 - smoothstep(1.0, 5.0, footprint));
+      if (footprint < 0.65) {
+        vec2 sheet = vW / vec2(2.4, 8.0);
+        sheet.y += 0.5 * mod(floor(sheet.x), 2.0);
+        vec2 edge = (0.5 - abs(fract(sheet) - 0.5)) * vec2(2.4, 8.0);
+        float seam = 1.0 - smoothstep(0.01, 0.055 + footprint, min(edge.x, edge.y));
+        float panelTone = h21(floor(sheet)) - 0.5;
+        diffuseColor.rgb *= 1.0 + (0.105 * panelTone - 0.18 * seam) * (1.0 - smoothstep(0.04, 0.65, footprint));
+      }
+    }
+  }`);
       };
       const rimMat = new THREE.LineBasicMaterial({ color: 0x8c8880, transparent: true, opacity: 0.45, depthWrite: false });   // faint roof edge, so a roof reads against the ground behind it
       const WP = (NX - 1) * CELL, HP = (NY - 1) * CELL, TALL = 40;
@@ -1804,20 +1822,25 @@ float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
   {
     float px = max(length(fwidth(vRW)), 0.01), a = abs(vRA.x), hw = max(vRA.z, 0.5);
     float fine = 1.0 - smoothstep(0.15, 0.6, px), mid = 1.0 - smoothstep(0.8, 3.0, px);
-    float grain = mix(0.5, rnoise(vRW * 2.2) * 0.6 + rnoise(vRW * 6.0) * 0.4, fine);
-    if (a > 1.01) {                                         // kerb: concrete
-      diffuseColor.rgb *= 0.86 + 0.24 * grain;
+    // Skip all noise when the road is subpixel.
+    float grain = 0.5;
+    if (fine > 0.0) grain = mix(0.5, rnoise(vRW * 2.2), fine);
+    if (a > 1.01) {                                         // jointed concrete kerb
+      float joint = 1.0 - smoothstep(0.01, 0.045 + px, abs(fract(vRA.y / 2.4) - 0.5) * 2.4);
+      diffuseColor.rgb *= 0.86 + 0.24 * grain - 0.21 * joint * fine;
+    } else if (mid == 0.0) {
+      diffuseColor.rgb *= 0.87;
     } else {
       float patchN = rnoise(vRW * 0.09 + 3.7), patch2 = rnoise(vRW * 0.33 + 9.1);
       float shade = 0.9 + 0.2 * grain * fine + 0.1 * (1.0 - fine);
       shade *= 0.9 + 0.2 * smoothstep(0.35, 0.8, patchN) * mid - 0.06 * smoothstep(0.6, 0.85, patch2) * mid;
       float wheel = smoothstep(0.18, 0.3, a) * (1.0 - smoothstep(0.42, 0.56, a)) * step(3.0, hw);
       shade *= 1.0 - 0.07 * wheel * mid;                                    // wheel paths
-      shade *= mix(0.84, 1.0, smoothstep(0.98, 0.78, a));                   // grime by the kerb
-      diffuseColor.rgb *= shade;
+      shade *= 1.0 - 0.16 * smoothstep(0.78, 0.98, a);                     // grime by the kerb
+      diffuseColor.rgb *= mix(0.87, shade, min(1.0, mid * 4.0));
       float lw = 0.08 / hw, dash = step(fract(vRA.y / 9.0), 0.5);           // 0.16 m line, 4.5 m dashes
-      float line = (1.0 - smoothstep(lw * 0.6, lw, a)) * dash * step(2.8, hw) * mid * (0.55 + 0.45 * rnoise(vRW * 1.3));
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5, 0.5, 0.47), line * 0.75);
+      float line = (1.0 - smoothstep(lw * 0.6, lw, a)) * dash * step(2.8, hw) * mid * (0.55 + 0.45 * grain);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.56, 0.51, 0.36), line * 0.75);
     }
   }`);
       };
