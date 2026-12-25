@@ -488,8 +488,7 @@ a.tb-name:hover { color: var(--brass); }
 #welcome[hidden] { display: none; }
 .wl-card { width: min(640px, 100%); min-width: 0; background: #151e19; border: 1px solid #5f6e60; border-radius: 9px;
   box-shadow: 0 12px 40px rgba(0,0,0,.5); padding: 20px; display: grid; gap: 16px; }
-.wl-place { font: 500 12px var(--font-mono); color: #f2d294; letter-spacing: .06em; text-transform: uppercase; }
-.wl-card h1 { font-size: clamp(26px, 5vw, 34px); margin-top: 3px; }
+.wl-card h1 { font-size: clamp(26px, 5vw, 34px); }
 #wl-main { display: grid; gap: 12px; }
 #wl-main[hidden], #wl-form[hidden], #wl-code-l[hidden] { display: none; }
 .wl-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -514,7 +513,6 @@ a.tb-name:hover { color: var(--brass); }
 @media (max-width: 560px) {
   .wl-row { grid-template-columns: 1fr; }
   .wl-card { padding: 16px; }
-  .wl-place { font-size: 10px; }
 }
 #host-btn { border-color: var(--brass); color: var(--brass); white-space: nowrap; }
 .ss-l { margin: 0; font: 600 12px var(--font-head); letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
