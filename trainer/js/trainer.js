@@ -1159,6 +1159,18 @@ vec3 gradeGround(vec3 base, vec3 lit){
       if ((area(r) < 0) === wantNeg) return r;
       const o = []; for (let i = r.length - 2; i >= 0; i -= 2) o.push(r[i], r[i + 1]); return o;
     }
+    // Visual families only. All positions/heights are local metres. Use the centres of the
+    // lidar parts rather than array indices so a re-export can reorder the city.
+    const RENDER = 0, LANAI = 1, GLASS = 2, SHED = 3, CAPITOL = 4, BANK = 5, RAINBOW = 6;
+    function facade(x, z, h, span) {
+      if (Math.abs(x + 2481) < 10 && Math.abs(z + 1593) < 11 && h > 22 && h < 40) return CAPITOL;
+      if (Math.abs(x + 2921) < 18 && Math.abs(z + 1651) < 19 && h > 115) return BANK;
+      if (Math.abs(x + 488) < 31 && Math.abs(z - 1177) < 19 && h > 80) return RAINBOW;
+      if (h < 16 && span > 36 && x < -2600 && z < -400) return SHED;
+      if (h > 22 && x > -1750 && z > 400) return LANAI; // Waikiki and Ala Moana
+      if (h > 27 && x < -2140 && z < -900) return GLASS;
+      return h > 34 ? LANAI : RENDER;
+    }
     function buildBuildings(B) {
       // bucket parts by 1 km square (of the first vertex) -> one mesh each
       const sq = new Map();
@@ -1175,32 +1187,66 @@ vec3 gradeGround(vec3 base, vec3 lit){
         const base = deck ? b[1] / 10 - 1.5 : Math.min(b[0] / 10, gMin) - 1, top = deck ? b[1] / 10 : Math.max(b[1] / 10, base + 2.5);
         const key = Math.floor(o[0] / 10000) + ',' + Math.floor(o[1] / 10000);
         if (!sq.has(key)) sq.set(key, []);
-        if (deck) { st.decks = (st.decks || 0) + 1; sq.get(key).push({ rings, base, top, rgb: 0x5c5c5a }); continue; }
+        if (deck) { st.decks = (st.decks || 0) + 1; sq.get(key).push({ rings, base, top, rgb: 0x5c5c5a, style: RENDER }); continue; }
         const k = P.length; P.push({ r: rings, top, x0, z0, x1, z1 });
         for (let bx = Math.floor(x0 / 10 / IDX); bx <= Math.floor(x1 / 10 / IDX); bx++)
           for (let bz = Math.floor(z0 / 10 / IDX); bz <= Math.floor(z1 / 10 / IDX); bz++) {
             const key = bx + ',' + bz; if (!idx.has(key)) idx.set(key, []); idx.get(key).push(k);
           }
-        sq.get(key).push({ rings, base, top, rgb: b[2] & 0xffffff });
+        const style = facade((x0 + x1) / 20, (z0 + z1) / 20, (b[1] - b[0]) / 10, Math.max(x1 - x0, z1 - z0) / 10);
+        sq.get(key).push({ rings, base, top, rgb: b[2] & 0xffffff, style });
       }
-      // walls: flat colours with the sun baked in, plus a window pattern (floors every 3.2 m, bays every 2.8 m) that
-      // fades out with distance; roofs up to 40 m: the NAIP photo draped on top (lit like the ground, so they match it);
+      // The upper 3 bits of the positive Int16 height carry style (409.5 m available).
+      // Roofs up to 40 m: the NAIP photo draped on top (lit like the ground, so they match it);
       // taller roofs keep a flat colour because tall towers lean in the photo and their roof image is offset
       const wallMat = new THREE.MeshBasicMaterial({ vertexColors: true });
       wallMat.extensions = { derivatives: true };
       wallMat.onBeforeCompile = sh => {
-        sh.vertexShader = 'attribute vec3 fac;\nvarying vec3 vFac;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vFac = fac * 0.1;');
+        sh.vertexShader = 'attribute vec3 fac;\nvarying vec3 vFac;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vFac = vec3(fac.xy * 0.1, fac.z);');
         sh.fragmentShader = 'varying vec3 vFac;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
   {
-    vec3 f = vFac; float fl = f.y / 3.2, cx = f.x / 2.8;
-    float fw = max(fwidth(fl), fwidth(cx)), near = 1.0 - smoothstep(0.12, 0.35, fw);
-    if (f.z > 6.0 && f.y > 1.5 && f.y < f.z - 0.8) {
-      float wy = smoothstep(0.28, 0.34, fract(fl)) * (1.0 - smoothstep(0.78, 0.84, fract(fl)));
-      float wx = smoothstep(0.14, 0.22, fract(cx)) * (1.0 - smoothstep(0.78, 0.86, fract(cx)));
-      vec3 glass = diffuseColor.rgb * 0.28 + vec3(0.012, 0.024, 0.041);
-      diffuseColor.rgb = mix(diffuseColor.rgb, glass, mix(0.18, wx * wy * 0.68, near));   // far: an average tone
+    float kind = floor((vFac.z + 0.5) / 4096.0);
+    float h = (vFac.z - kind * 4096.0) * 0.1;
+    float y = vFac.y;
+    vec2 pixel = fwidth(vFac.xy);
+    vec3 wall = diffuseColor.rgb;
+    if (h > 5.5 && y > 1.2 && y < h - 0.65) {
+      bool hotel = kind == 1.0 || kind == 6.0;
+      bool tower = kind == 2.0 || kind == 5.0;
+      vec3 glass = wall * vec3(0.18, 0.28, 0.36) + vec3(0.009, 0.023, 0.039);
+      float coverage = tower ? 0.68 : hotel ? 0.48 : kind == 4.0 ? 0.56 : 0.22;
+      float detail = 1.0 - smoothstep(0.34, 1.35, max(pixel.x, pixel.y));
+      vec3 distant = mix(wall, glass, coverage);
+      diffuseColor.rgb = distant;
+      if (detail > 0.0) {
+        float bay = hotel ? 4.2 : kind == 4.0 ? 6.4 : tower ? 3.5 : 2.9;
+        float x = abs(fract(vFac.x / bay) - 0.5);
+        float t = fract((h - y) / (tower ? 3.85 : 3.15));
+        float width = clamp(pixel.x / bay, 0.025, 0.2);
+        float pane = 1.0 - smoothstep(0.42 - width, 0.42 + width, x);
+        vec3 face;
+        if (hotel) {
+          // Recessed doors, shaded soffit and a continuous pale balcony edge.
+          float slab = smoothstep(0.68, 0.82, t);
+          face = mix(wall, glass, pane) * (0.64 + 0.57 * t);
+          face = mix(face, wall * 1.18, slab);
+          ${LITE ? '' : 'face = mix(face, wall, 0.56 * (1.0 - smoothstep(0.018, 0.053, abs(t - 0.62))));'}
+        } else if (tower || kind == 4.0) {
+          // Continuous fins at the bank, deep colonnade around the Capitol courtyard.
+          float pier = kind == 4.0 ? 0.29 : kind == 5.0 ? 0.34 : 0.44;
+          float window = 1.0 - smoothstep(pier - width, pier + width, x);
+          face = mix(wall, glass * (0.72 + 0.58 * t), window);
+        } else if (kind == 3.0) {
+          float clerestory = 1.0 - smoothstep(0.54, 0.84, abs(h - y - 1.6));
+          face = mix(wall * (0.92 + 0.16 * x), glass, pane * clerestory);
+        } else {
+          float window = (1.0 - smoothstep(0.22, 0.32, abs(t - 0.43))) * (1.0 - smoothstep(0.27, 0.38, x));
+          face = mix(wall, glass, window * 0.83);
+        }
+        diffuseColor.rgb = mix(distant, face, detail);
+      }
     }
-    diffuseColor.rgb *= mix(0.60, 1.0, smoothstep(0.0, 6.0, f.y));                          // darker at street level
+    diffuseColor.rgb *= mix(0.61, 1.0, smoothstep(0.0, 6.0, y));
   }`);
       };
       const roofMat = new THREE.MeshLambertMaterial({ map: tex, color: new THREE.Color(1.08, 1.08, 1.06) });   // Photo roofs: a touch brighter than the ground
@@ -1217,7 +1263,9 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       const rimMat = new THREE.LineBasicMaterial({ color: 0x8c8880, transparent: true, opacity: 0.45, depthWrite: false });   // faint roof edge, so a roof reads against the ground behind it
       const WP = (NX - 1) * CELL, HP = (NY - 1) * CELL, TALL = 40;
       const FAC_LOW = [[226, 222, 212], [214, 204, 186], [196, 182, 158], [172, 168, 160], [190, 186, 176], [205, 196, 182], [160, 150, 136]];
-      const FAC_TALL = [[232, 230, 224], [222, 218, 208], [200, 196, 186], [150, 166, 182], [118, 134, 152], [176, 170, 160], [208, 198, 180]];
+      const FAC_TALL = [[238, 233, 218], [225, 229, 226], [223, 204, 183], [206, 215, 220], [230, 218, 203]];
+      const OFFICE = [[170, 192, 199], [150, 175, 186], [211, 212, 206], [185, 200, 203]];
+      const signature = { [CAPITOL]: [237, 220, 190], [BANK]: [226, 211, 182], [RAINBOW]: [248, 244, 229] };
       for (const [key, list] of sq) {
         const [kx, kz] = key.split(',').map(Number), ox = kx * 10000, oz = kz * 10000;   // mesh origin, dm
         let nw = 0, nwi = 0, nr = 0, nri = 0, ne = 0;
@@ -1236,7 +1284,8 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
           // walls: a facade colour per building (white render, tan, stone, concrete, blue-grey glass; towers lean to
           // white and glass), with a quarter of the roof colour mixed in so neighbours differ
           const wh = Math.imul((b.rgb ^ (yb * 31) ^ (yt * 7919) ^ (b.rings[0].length * 104729)) >>> 0, 2246822519) >>> 0;
-          const FAC = hh > 300 ? FAC_TALL : FAC_LOW, fc = FAC[wh % FAC.length], fl = 0.92 + ((wh >> 10) & 63) / 63 * 0.16;
+          const FAC = b.style === GLASS ? OFFICE : hh > 300 ? FAC_TALL : FAC_LOW;
+          const fc = signature[b.style] || FAC[wh % FAC.length], fl = 0.92 + ((wh >> 10) & 63) / 63 * 0.16;
           const wr = (fc[0] * 0.75 + R * 0.25) * fl, wg = (fc[1] * 0.75 + G * 0.25) * fl, wb = (fc[2] * 0.75 + Bl * 0.25) * fl;
           for (const r of b.rings) {
             const n = r.length / 2; let u = 0;
@@ -1246,10 +1295,12 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
               // Bake cool sky fill and warm direct light once per wall, in the existing colour bytes.
               const sunward = Math.max(0, (-dz / len) * L.x + (dx / len) * L.z);
               const c = [lin(wr * (0.455 + 0.65 * sunward)), lin(wg * (0.48 + 0.60 * sunward)), lin(wb * (0.52 + 0.52 * sunward))];
+              // Warm end panels on the hotel slab, not on its long balcony elevations.
+              if (b.style === RAINBOW && Math.abs(dz) > Math.abs(dx)) { c[1] *= 0.59; c[2] *= 0.38; }
               const u0 = u % 30000, u1 = u0 + Math.round(len); u += Math.round(len);
               for (const [x, y, z, uu, hy] of [[ax, yb, az, u0, 0], [bx, yb, bz, u1, 0], [bx, yt, bz, u1, hh], [ax, yt, az, u0, hh]]) {
                 pos[v * 3] = x; pos[v * 3 + 1] = y; pos[v * 3 + 2] = z; colr.set(c, v * 3);
-                fac[v * 3] = uu; fac[v * 3 + 1] = hy; fac[v * 3 + 2] = hh; v++;
+                fac[v * 3] = uu; fac[v * 3 + 1] = hy; fac[v * 3 + 2] = b.style * 4096 + hh; v++;
               }
               const a = v - 4; ind.set([a, a + 1, a + 2, a, a + 2, a + 3], q); q += 6;
               epos.set([ax, yt + 2, az, bx, yt + 2, bz], e * 3); e += 2;   // roof rim, 0.2 m up
