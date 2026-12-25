@@ -512,15 +512,21 @@ vec3 gradeGround(vec3 base, vec3 lit){
   photoMat.extensions = { derivatives: true };
   // Hybrid ground: in built-up blocks the photo (leaning walls, frozen shadows, blur) fades to plain pavement and the
   // map roads are drawn on top; open ground keeps the photo. URBAN.map is a quarter-size mask made by CITY.
-  const URBAN = { map: { value: new THREE.DataTexture(new Uint8Array(4), 1, 1) }, on: { value: 1 } };
+  const URBAN = { map: { value: new THREE.DataTexture(new Uint8Array(4), 1, 1) }, on: { value: 1 },
+    shade: { value: new THREE.Vector2(0.72, 0.32) } };
   photoMat.onBeforeCompile = sh => {
     sh.uniforms.fadeMap = { value: fadeTex }; sh.uniforms.waterMap = { value: waterTex }; waterUniforms(sh);
-    sh.uniforms.urbanMap = URBAN.map; sh.uniforms.urbanOn = URBAN.on;
+    sh.uniforms.urbanMap = URBAN.map; sh.uniforms.urbanOn = URBAN.on; sh.uniforms.shadeStrength = URBAN.shade;
     sh.vertexShader = 'varying vec3 vWW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vWW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = 'uniform sampler2D fadeMap;\nuniform sampler2D waterMap;\nuniform sampler2D urbanMap;\nuniform float urbanOn;\nvarying vec3 vWW;\n' + GRADE_GLSL + WATER_GLSL + HAZE_GLSL + sh.fragmentShader.replace('void main() {', WATER_MAIN).replace('#include <color_fragment>',
+    sh.fragmentShader = 'uniform sampler2D fadeMap;\nuniform sampler2D waterMap;\nuniform sampler2D urbanMap;\nuniform float urbanOn;\nuniform vec2 shadeStrength;\nvarying vec3 vWW;\n' + GRADE_GLSL + WATER_GLSL + HAZE_GLSL + sh.fragmentShader.replace('void main() {', WATER_MAIN).replace('#include <color_fragment>',
       '#ifdef USE_COLOR\n  diffuseColor.rgb = mix(vColor, diffuseColor.rgb, texture2D(fadeMap, vUv).r);\n#endif\n' +
-      '  { float u = texture2D(urbanMap, vUv).r * urbanOn; float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));\n' +
-      '    diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.24, 0.235, 0.22), vec3(lum), 0.2), u * 0.92); }')
+      `  {
+        vec3 urban = texture2D(urbanMap, vUv).rgb * urbanOn;
+        float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+        vec3 pavement = mix(vec3(0.265, 0.255, 0.232), vec3(lum), 0.27);
+        diffuseColor.rgb = mix(diffuseColor.rgb, pavement, urban.r * 0.86);
+        diffuseColor.rgb *= 1.0 - vec3(1.0, 0.94, 0.83) * min(0.66, dot(urban.gb, shadeStrength));
+      }`)
       .replace('gl_FragColor = vec4( outgoingLight, diffuseColor.a );', 'outgoingLight = gradeGround(diffuseColor.rgb, outgoingLight);\n  { vec4 wm = texture2D(waterMap, vUv); if (wm.r > 0.004) outgoingLight = mix(outgoingLight, waterShade(outgoingLight, vWW, wm.g), wm.r); }\n  outgoingLight = hazeOver(shadeOver(outgoingLight, vWW), vWW);\n  gl_FragColor = vec4( outgoingLight, diffuseColor.a );');   // r128 has no output_fragment chunk
   };
   // Terrain in tiles (perf, 2026-11-03): the same one grid and the same shared vertex data, split into ~1.5 km tiles so
@@ -1303,7 +1309,17 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
     // roof from ground. Paint the footprints out of the ground copy (filled from the surrounding ground, toned toward
     // pavement) and darken a soft ring at each base. Roofs keep the original photo. Buildings off -> original ground.
     let groundTex = null;
-    function cleanGround() {
+    async function loadBake() {
+      let url;
+      try {
+        url = await load('urban.png', 'url');
+        const img = new Image(); img.src = url; await img.decode();
+        if (img.width !== 1024 || img.height !== 853) throw new Error('Unexpected urban mask size');
+        return img;
+      } catch (e) { console.warn('Using local urban coverage without baked shade:', e.message); return null; }
+      finally { if (url) URL.revokeObjectURL(url); }
+    }
+    function cleanGround(bake) {
       // blurs run on a quarter-size copy (full-size canvas blurs froze some browsers); only the cut-out and the
       // pavement tint are drawn at full size
       const t0 = performance.now();
@@ -1339,8 +1355,23 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       o.imageSmoothingEnabled = true; o.drawImage(S, 0, 0, w, h); o.drawImage(A, 0, 0);
       o.globalAlpha = 0.35; o.fillStyle = '#7f7e79'; fillFp(o); o.globalAlpha = 1;      // toward pavement
       o.globalCompositeOperation = 'multiply'; o.drawImage(M, 0, 0, w, h); o.globalCompositeOperation = 'source-over';   // base ring
-      // urban mask (quarter size): share of building within ~60 m, minus green and water, so parks and fields keep the photo
-      {
+      // tools/bake_island.py packs pavement, building shade and canopy into the old mask's one read.
+      // Apply the same ragged edge as the city; the offline raster includes parts outside play.
+      if (bake) {
+        const [mask, ctx] = mk(sw, shh);
+        ctx.drawImage(bake, 0, 0);
+        const pixels = ctx.getImageData(0, 0, sw, shh), data = pixels.data;
+        for (let y = 0; y < shh; y++) for (let x = 0; x < sw; x++) {
+          const i = (y * sw + x) * 4;
+          if (!(data[i] | data[i + 1] | data[i + 2])) continue;
+          const edge = edgeAt(((x + 0.5) / sw - 0.5) * WP, ((y + 0.5) / shh - 0.5) * HP);
+          if (edge >= 0.98) continue;
+          const k = THREE.MathUtils.smoothstep(edge, 0.75, 0.98);
+          data[i] *= k; data[i + 1] *= k; data[i + 2] *= k;
+        }
+        ctx.putImageData(pixels, 0, 0);
+        URBAN.map.value = new THREE.CanvasTexture(mask);
+      } else {
         const [Dn, dn] = mk(sw, shh); dn.filter = 'blur(5px)'; dn.drawImage(M0, 0, 0); dn.filter = 'none';
         const dd = dn.getImageData(0, 0, sw, shh).data;
         const [Pq, pq] = mk(sw, shh); pq.drawImage(img, 0, 0, sw, shh); const pd = pq.getImageData(0, 0, sw, shh).data;
@@ -1350,14 +1381,16 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
           let u = Math.min(1, Math.max(0, (cov - 0.06) / 0.16));
           if (G > R + 6 && G > B + 2) u *= 0.15;            // grass and trees stay photo
           if (B > R + 12 && G > R) u = 0;                    // water stays water
-          u8[i * 4] = u8[i * 4 + 1] = u8[i * 4 + 2] = Math.round(u * 255); u8[i * 4 + 3] = 255;
+          u8[i * 4] = Math.round(u * 255); u8[i * 4 + 3] = 255;
         }
         uc.putImageData(ud, 0, 0);
         const [U2, u2] = mk(sw, shh); u2.filter = 'blur(1.5px)'; u2.drawImage(U, 0, 0);
-        const ut = new THREE.CanvasTexture(U2); ut.minFilter = THREE.LinearFilter; URBAN.map.value = ut;
+        URBAN.map.value = new THREE.CanvasTexture(U2);
       }
+      URBAN.map.value.minFilter = THREE.LinearFilter;
+      URBAN.map.value.generateMipmaps = false;
       groundTex = new THREE.CanvasTexture(O); groundTex.encoding = THREE.sRGBEncoding; groundTex.anisotropy = tex.anisotropy;
-      photoMat.map = groundTex; photoMat.needsUpdate = true;
+      photoMat.map = st.buildings ? groundTex : tex; photoMat.needsUpdate = true;
       st.groundMs = [Math.round(t1 - t0), Math.round(performance.now() - t1)];
     }
     // ---- tree culling (perf, 2026-11-03): trees are drawn only in 250 m cells some camera (main view or an open UAS feed)
@@ -1530,11 +1563,14 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
     }
     const metaEl = document.getElementById('city-meta');
     async function init() {
+      const bake = loadBake();
       let d;
       try { d = await load('city.json', 'json'); }
       catch (e) { console.warn('city.json not loaded:', e.message); if (metaEl) metaEl.textContent = 'Buildings and trees: data not found.'; BOOT.done('city'); return; }
       const t0 = performance.now();
       [OB, OT] = await Promise.all([grid(d.ob), grid(d.ot)]);
+      // A slow optional asset must not hold up the city or observer visibility.
+      const mask = await Promise.race([bake, new Promise(resolve => setTimeout(resolve, 250, null))]);
       { // trimmed edge (TRIM): drop buildings and trees out in the false land, where they would stand bright in the shadow
         d.b = d.b.filter(b => edgeAt(b[3][0] / 10, b[3][1] / 10) > 0.75);
         const t = []; for (let i = 0; i < d.t.length; i += 4) if (edgeAt(d.t[i] / 10, d.t[i + 1] / 10) > 0.75) t.push(d.t[i], d.t[i + 1], d.t[i + 2], d.t[i + 3]); d.t = t; }
@@ -1549,7 +1585,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
             if (rr >= 0 && cc >= 0 && rr < NY && cc < NX && Math.hypot((cc + 0.5) * CELL - HW - x, (rr + 0.5) * CELL - HH - z) <= r + CELL / 2) OT[rr * NX + cc] = 0;
         }
         d.t = t; }
-      buildBuildings(d.b); cleanGround(); buildTrees(d.t);
+      buildBuildings(d.b); cleanGround(mask); buildTrees(d.t);
       st.parts = d.b.length; st.trees_n = d.t.length / 4; st.ms = Math.round(performance.now() - t0);
       grp.scale.y = ex; grp.visible = true; bGrp.visible = st.buildings; tGrp.visible = st.trees;
       st.ready = true; blockers(); if (VS.op) runViewshed(); if (onCityReady) onCityReady(); fillOpList(); BOOT.done('city');
@@ -1561,6 +1597,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
     }
     function set(which, on) {
       st[which] = on; (which === 'buildings' ? bGrp : tGrp).visible = on;
+      URBAN.shade.value.set(st.buildings ? 0.72 : 0, st.trees ? 0.32 : 0);
       if (which === 'buildings' && groundTex) { photoMat.map = on ? groundTex : tex; photoMat.needsUpdate = true; }
       blockers(); if (VS.op) runViewshed();
     }
