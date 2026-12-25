@@ -1,4 +1,4 @@
-"""Rebuild trainer/data/urban.png after city.json or photo.jpg changes.
+"""Rebuild trainer/data/urban.png after city.json, streets.json or photo.jpg changes.
 
 Run `python tools/bake_island.py` with NumPy and Pillow. No source lidar,
 network requests or runtime dependencies. This is display data only.
@@ -29,6 +29,12 @@ def unit(image):
 
 def bake():
     city = json.loads((DATA / "city.json").read_bytes())
+    streets = json.loads((DATA / "streets.json").read_bytes())
+    warehouses = {(x, z, top) for x, z, top, style in streets["facades"] if style == "shed"}
+    hardstand = Image.new("L", SIZE)
+    yard = ImageDraw.Draw(hardstand)
+    for ax, az, bx, bz, _ in streets["rows"]:
+        yard.line([project(ax, az), project(bx, bz)], fill=255, width=4)
     photo = Image.open(DATA / "photo.jpg")
     assert photo.size == SIZE
     footprint, shadow, trees = (Image.new("L", SIZE) for _ in range(3))
@@ -42,6 +48,8 @@ def bake():
         for i, ring in enumerate(rings):
             pts = [project(x, z) for x, z in zip(ring[::2], ring[1::2])]
             roof.polygon(pts, fill=0 if i else 255)
+            if not i and (ring[0], ring[1], top) in warehouses:
+                yard.line(pts + pts[:1], fill=255, width=14, joint="curve")
             # Sweep the perimeter, including courtyards. The roof itself hides its footprint.
             for (x, y), (a, b) in zip(pts, pts[1:] + pts[:1]):
                 cast.polygon([(x, y), (a, b), (a + dx, b + dz), (x + dx, y + dz)], fill=255)
@@ -54,9 +62,14 @@ def bake():
     density = unit(down(footprint).filter(ImageFilter.GaussianBlur(5)))
     red, green, blue = np.asarray(down(photo), dtype=np.int16).transpose(2, 0, 1)
     urban = np.clip((density - .06) / .16, 0, 1)
-    urban[(green > red + 6) & (green > blue + 2)] *= .15
+    # Softly blend back to the actual photo at the edges of grass and bare earth.
+    # Carry the apron through the gaps between parking strips, even in open lots.
+    paving = unit(down(hardstand).filter(ImageFilter.GaussianBlur(.7)))
+    urban = np.maximum(urban, np.minimum(1, paving * 1.6))
+    grass = np.clip(np.minimum(green - red - 2, green - blue) / 13, 0, 1)
+    urban *= 1 - .92 * grass
+    urban = unit(Image.fromarray((urban * 255).astype("uint8")).filter(ImageFilter.GaussianBlur(.95)))
     urban[(blue > red + 12) & (green > red)] = 0
-    urban = unit(Image.fromarray((urban * 255).astype("uint8")).filter(ImageFilter.GaussianBlur(1.5)))
     # Green = contact, narrow streets and cast light. Blue = canopy, independently switchable.
     contact = unit(down(footprint).filter(ImageFilter.GaussianBlur(.85)))
     occlusion = unit(down(shadow.filter(ImageFilter.GaussianBlur(1.2))))

@@ -1598,10 +1598,13 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       function leafColour(x, z, out, palm, seed) {
         // Keep local photo variation, with a little warm/cool variation shared by all tiers of this tree.
         let [R, G, B] = photoAt(x, z);
-        const w = palm ? 0.32 : 0.4, warm = ((seed >>> 16) & 255) / 255 - 0.5;
-        R = R * w + (67 + 24 * warm) * (1 - w);
-        G = G * w + (palm ? 110 : 102) * (1 - w);
-        B = B * w + (53 - 16 * warm) * (1 - w);
+        // Grey paving and bright concrete beneath isolated street trees shouldn't
+        // bleach their crowns. Give leafy parks more of the local photo palette.
+        const green = THREE.MathUtils.clamp((G - Math.max(R, B)) / 28, 0, 1);
+        const w = 0.2 + 0.22 * green, warm = ((seed >>> 16) & 255) / 255 - 0.5;
+        R = R * w + ((palm ? 85 : 72) + 34 * warm) * (1 - w);
+        G = G * w + (palm ? 119 : 107) * (1 - w);
+        B = B * w + (58 + 10 * green - 21 * warm) * (1 - w);
         const lum = 0.3 * R + 0.59 * G + 0.11 * B, k = Math.min(1.24, Math.max(0.75, (98 + 10 * warm) / Math.max(1, lum)));
         return out.setRGB(Math.min(1, R * k / 255), Math.min(1, G * k / 255), Math.min(1, B * k / 255)).convertSRGBToLinear();
       }
@@ -1896,7 +1899,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       }
       // Two edges per row, not a mesh per space. Width zero reserves local bay UVs.
       // Keep these strips below service roads and out of the network built from d.r.
-      const lots = [[111, 111, 108], [123, 122, 117], [103, 105, 106]].map(c => c.map(lin));
+      const lots = [[119, 119, 116], [128, 127, 122], [112, 114, 115]].map(c => c.map(lin));
       let bays = 0;
       for (const [ax, az, bx, bz, count] of paint?.rows || []) {
         const n = Math.abs(count), steps = Math.ceil(n / 3);
