@@ -1104,6 +1104,10 @@ vec3 gradeGround(vec3 base, vec3 lit){
   pair('vs-veh', 'vs-gnd', () => { VS.tgt = 2.5; }, () => { VS.tgt = 0; });
   pair('vs-5', 'vs-10', () => { VS.range = 5000; }, () => { VS.range = 10000; });
 
+  // Optional, static paint only. Never gate either terrain or routing on this file.
+  const streetPaint = load('streets.json', 'json').catch(() => null);
+  const paintWithinBudget = () => Promise.race([streetPaint, new Promise(resolve => setTimeout(resolve, 200, null))]);
+
   // ---- CITY: lidar buildings and trees (data/city.json, built by Trainer\pipeline\build_city.py, pack_city.py, then
   //      simplify_city.py, which joins each building's height bands into one block: 40% fewer triangles, 2026-11-14).
   //      Loads after the terrain is up. Buildings: one mesh per 1 km square, light baked into vertex colours.
@@ -1771,19 +1775,33 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
         if (run.length >= 4) out.push([wd, cls, run]);
         return out;
       });
+      const paint = await paintWithinBudget();
+      const key = (x, z) => x * 1000000 + z; // exact integer pairs, in dm
+      const crossings = new Set((paint?.crossings || []).map(([x, z]) => key(x, z)));
       const P = [], C = [], I = [], RA = [];   // RA: across (-1..1 asphalt, +-1.5 kerb), along (m), half-width (m)
       let v = 0;
+      // Share the road triangles, changing only the asphalt UVs either side of a crossing.
+      // Negative width means distance to the marked node, not distance along the whole road.
+      const markedEnd = (src, distance) => {
+        const first = v;
+        for (let i = src * 3; i < src * 3 + 6; i += 3) {
+          P.push(P[i], P[i + 1], P[i + 2]); C.push(C[i], C[i + 1], C[i + 2]);
+          RA.push(RA[i], distance, -RA[i + 2]); v++;
+        }
+        return first;
+      };
       for (const [wd, cls, f] of d.r) {
         const hw = wd / 20, kerb = cls < 2 ? Math.min(0.45, hw * 0.12) : 0, lift = ROAD_LIFT[cls];
         // densify to <= 10 m so the ribbon follows the 10 m terrain
         const pts = [];
         for (let i = 0; i < f.length - 2; i += 2) {
           const ax = f[i] / 10, az = f[i + 1] / 10, bx = f[i + 2] / 10, bz = f[i + 3] / 10, n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 10));
-          for (let k = 0; k < n; k++) pts.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n]);
+          for (let k = 0; k < n; k++) pts.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n,
+            k === 0 && kerb && crossings.has(key(f[i], f[i + 1]))]);
         }
-        pts.push([f[f.length - 2] / 10, f[f.length - 1] / 10]);
+        pts.push([f[f.length - 2] / 10, f[f.length - 1] / 10, kerb && crossings.has(key(f[f.length - 2], f[f.length - 1]))]);
         if (pts.length < 2) continue;
-        const cols = kerb ? 6 : 2, start = v; let along = 0;
+        let last = v, along = 0;
         for (let k = 0; k < pts.length; k++) {
           if (k) along += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
           const a = pts[Math.max(0, k - 1)], b = pts[Math.min(pts.length - 1, k + 1)];
@@ -1792,12 +1810,40 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
           const ai = hw - kerb;
           const across = kerb ? [[hw, KERB, -0.04, 1.5], [ai, KERB, -0.04, 1.5], [ai, ASPH[cls], 0, 1], [-ai, ASPH[cls], 0, -1], [-ai, KERB, -0.04, -1.5], [-hw, KERB, -0.04, -1.5]]
                               : [[hw, ASPH[cls], 0, 1], [-hw, ASPH[cls], 0, -1]];
+          const here = v;
           for (const [o, c, dy, a] of across) { P.push(x + px * o, y + lift + dy, z + pz * o); C.push(c[0], c[1], c[2]); RA.push(a, along, ai); v++; }
           if (k) {
-            const r0 = start + (k - 1) * cols, r1 = start + k * cols;
-            const strips = kerb ? [0, 2, 4] : [0];
-            for (const j of strips) I.push(r0 + j, r0 + j + 1, r1 + j, r0 + j + 1, r1 + j + 1, r1 + j);   // wound to face up
+            for (const j of kerb ? [0, 2, 4] : [0]) {
+              let s = last + j, t = here + j;
+              if (j === 2 && (pts[k - 1][2] || pts[k][2])) {
+                const len = along - RA[last * 3 + 1];
+                s = markedEnd(s, pts[k - 1][2] ? 0 : len);
+                t = markedEnd(t, pts[k][2] ? 0 : len);
+              }
+              I.push(s, s + 1, t, s + 1, t + 1, t);
+            }
           }
+          last = here;
+        }
+      }
+      // Two edges per row, not a mesh per space. Width zero reserves local bay UVs.
+      // Keep these strips below service roads and out of the network built from d.r.
+      const lots = [[111, 111, 108], [123, 122, 117], [103, 105, 106]].map(c => c.map(lin));
+      let bays = 0;
+      for (const [ax, az, bx, bz, count] of paint?.rows || []) {
+        const n = Math.abs(count), steps = Math.ceil(n / 3);
+        if (edgeAt(ax / 10, az / 10) <= 0.75 || edgeAt(bx / 10, bz / 10) <= 0.75) continue;
+        const dx = (bx - ax) / 10, dz = (bz - az) / 10, k = 2.4 / Math.hypot(dx, dz);
+        const c = lots[Math.abs(ax + bz) % lots.length];
+        bays += n;
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps;
+          for (const side of [-1, 1]) {
+            const x = ax / 10 + dx * u - dz * k * side, z = az / 10 + dz * u + dx * k * side;
+            P.push(x, heightAt(x, z) + 0.14, z); C.push(c[0], c[1], c[2]);
+            RA.push(side * Math.sign(count), u * n, 0); v++;
+          }
+          if (i) I.push(v - 4, v - 3, v - 2, v - 3, v - 1, v - 2);
         }
       }
       const g = new THREE.BufferGeometry();
@@ -1820,12 +1866,17 @@ float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
   return mix(mix(rh21(i), rh21(i + vec2(1, 0)), f.x), mix(rh21(i + vec2(0, 1)), rh21(i + vec2(1, 1)), f.x), f.y); }
 ` + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
   {
-    float px = max(length(fwidth(vRW)), 0.01), a = abs(vRA.x), hw = max(vRA.z, 0.5);
+    float px = max(length(fwidth(vRW)), 0.01), a = abs(vRA.x), hw = max(abs(vRA.z), 0.5);
     float fine = 1.0 - smoothstep(0.15, 0.6, px), mid = 1.0 - smoothstep(0.8, 3.0, px);
     // Skip all noise when the road is subpixel.
     float grain = 0.5;
     if (fine > 0.0) grain = mix(0.5, rnoise(vRW * 2.2), fine);
-    if (a > 1.01) {                                         // jointed concrete kerb
+    if (vRA.z == 0.0) {
+      float divider = abs(fract(vRA.y + 0.5) - 0.5) * 2.7;
+      float stripe = min(divider, abs(vRA.x - 0.86) * 2.4);
+      float paint = (1.0 - smoothstep(0.03, 0.085 + px * 0.55, stripe)) * (1.0 - smoothstep(0.18, 0.85, px));
+      diffuseColor.rgb = mix(diffuseColor.rgb * (0.90 + grain * 0.20), vec3(0.62, 0.60, 0.51), paint * 0.76);
+    } else if (a > 1.01) {                                 // jointed concrete kerb
       float joint = 1.0 - smoothstep(0.01, 0.045 + px, abs(fract(vRA.y / 2.4) - 0.5) * 2.4);
       diffuseColor.rgb *= 0.86 + 0.24 * grain - 0.21 * joint * fine;
     } else if (mid == 0.0) {
@@ -1838,15 +1889,21 @@ float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       shade *= 1.0 - 0.07 * wheel * mid;                                    // wheel paths
       shade *= 1.0 - 0.16 * smoothstep(0.78, 0.98, a);                     // grime by the kerb
       diffuseColor.rgb *= mix(0.87, shade, min(1.0, mid * 4.0));
-      float lw = 0.08 / hw, dash = step(fract(vRA.y / 9.0), 0.5);           // 0.16 m line, 4.5 m dashes
-      float line = (1.0 - smoothstep(lw * 0.6, lw, a)) * dash * step(2.8, hw) * mid * (0.55 + 0.45 * grain);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.56, 0.51, 0.36), line * 0.75);
+      if (vRA.z < 0.0) {
+        float stripe = abs(fract(a * hw / 1.05 + 0.5) - 0.5);
+        float bars = (1.0 - smoothstep(0.18, 0.32, stripe)) * (1.0 - smoothstep(1.4, 1.55, vRA.y));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.65, 0.64, 0.57), bars * fine * (0.50 + 0.35 * grain));
+      } else {
+        float lw = 0.08 / hw, dash = step(fract(vRA.y / 9.0), 0.5);
+        float line = (1.0 - smoothstep(lw * 0.6, lw, a)) * dash * step(2.8, hw) * mid * (0.55 + 0.45 * grain);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.56, 0.51, 0.36), line * 0.75);
+      }
     }
   }`);
       };
       const mesh = new THREE.Mesh(g, mat); grp.add(mesh); grp.scale.y = ex;
       grp.visible = URBAN.on.value === 1;
-      window.__roadsStat = { roads: d.r.length, verts: v, tris: I.length / 3 };
+      window.__roadsStat = { roads: d.r.length, verts: v, tris: I.length / 3, bays };
       ROADNET = buildRoadNet(d.r);
       if (onRoadNet) onRoadNet(); BOOT.done('roads');
     })();
