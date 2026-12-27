@@ -4,12 +4,19 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Kill Chain Sandbox — Fires Lab</title>
-<link rel="stylesheet" href="css/trainer.css?v=2026-12-27a">
+<link rel="stylesheet" href="css/trainer.css?v=2026-12-27d">
 </head>
 <body>
 <canvas id="view" aria-label="3D terrain of Island Urban Terrain with the scenario sketch"></canvas>
 <div id="labels"></div>
-<div id="loading" role="status" aria-live="polite"><div class="bt-card"><div class="bt-title">Kill Chain Sandbox</div><div id="bt-log">Loading terrain…</div></div></div>
+<div id="loading">
+  <div class="bt-card">
+    <div class="bt-title">Kill Chain Sandbox</div>
+    <div id="bt-log">Loading terrain…</div>
+    <div id="bt-status" role="status" aria-live="polite"></div>
+    <button id="bt-retry" type="button" hidden>Retry loading</button>
+  </div>
+</div>
 <canvas id="reticle" hidden></canvas>
 <div id="obsbar" hidden role="region" aria-label="Observer">
   <span class="where" id="obswhere">OP</span>
@@ -277,7 +284,7 @@
 <script src="vendor/OrbitControls.js"></script>
 <script src="vendor/GLTFLoader.js"></script>
 <script src="vendor/fatlines.js"></script>
-<script src="js/trainer.js?v=2026-12-27c"></script>
+<script src="js/trainer.js?v=2026-12-27d"></script>
 <script>
   window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
 </script>

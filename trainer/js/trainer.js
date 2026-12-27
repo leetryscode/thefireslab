@@ -1,53 +1,81 @@
 /* Kill Chain Sandbox (formerly FiST Trainer; storage keys and the scenario format keep "fist") — instructor view: terrain, OPs and viewshed, fires, OPFOR editor, banner and panels.
    The Fires Lab, Catherine Lake Creations LLC. Data comes from data/ through load(). */
 (async function () {
-  // ---- BOOT screen (Lee, 2026-11-15): covers the page until it is ready to use. Before, the scene showed as soon as the
-  //      terrain was up, then stuttered while buildings, streets and shaders came in (streets visibly late, input finicky).
-  //      Lines type out one at a time; each real step ends in OK when its work is done (done(key)), WEATHER is set dressing.
-  //      'warm': a few smooth frames after everything is in the scene, so the first-draw shader compile happens under cover.
-  //      A safety timer lets the page through after BOOT_MAX ms whatever is still loading. Welcome screen sits above it.
+  // BOOT: completion comes from the builders, never a deadline. Keep the
+  // welcome menu usable during loading, but lock the exercise underneath.
   const BOOT = (() => {
-    const box = document.getElementById('loading'), log = document.getElementById('bt-log'), BOOT_MAX = 25000;
-    const STEPS = [['terrain', 'Loading terrain'], ['imagery', 'Loading imagery'], ['city', 'Building city'], ['roads', 'Laying streets'],
-      ['friendly', 'Loading friendlies'], ['weather', 'Loading weather', 700], ['warm', 'Warming up sensors']];
-    const W = 30, quick = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const done = new Set(), waits = new Map(), after = [];
-    let frames = 0, finished = false, failed = false;
-    const sleep = ms => new Promise(r => setTimeout(r, ms));
-    const until = k => done.has(k) ? Promise.resolve() : new Promise(r => waits.set(k, r));
-    const times = {};       // ms since page start that each step finished (debug: window.__boot.times)
-    function mark(k) { if (done.has(k)) return; done.add(k); times[k] = Math.round(performance.now()); const r = waits.get(k); if (r) { waits.delete(k); r(); }
-      if (document.hidden && done.has('city') && done.has('roads') && done.has('friendly')) mark('warm'); }   // a background tab draws no frames to wait for
-    async function type(el, text) {
-      if (quick || document.hidden) { el.textContent += text; return; }
-      for (const ch of text) { if (failed) return; el.textContent += ch; await sleep(14); }
+    const box = document.getElementById('loading'), log = document.getElementById('bt-log');
+    const status = document.getElementById('bt-status'), retry = document.getElementById('bt-retry');
+    const welcome = document.getElementById('welcome');
+    const steps = { terrain: 'Terrain', imagery: 'Imagery', city: 'City and sight lines',
+      roads: 'Street network', friendly: 'Friendly positions', warm: 'First frames' };
+    const rows = {}, times = {}, after = [];
+    let finished = false, failed = false, slow = false, frames = 0, smooth = 0;
+    const locked = [...document.body.children].filter(el =>
+      el !== box && el !== welcome && el.tagName !== 'SCRIPT' && !el.inert);
+    for (const el of locked) el.inert = true;
+    // Let form controls receive keys, then stop the window shortcuts below.
+    const blockShortcut = e => e.stopImmediatePropagation();
+    addEventListener('keydown', blockShortcut);
+    retry.addEventListener('click', () => location.reload());
+    log.replaceChildren();
+    for (const [key, label] of Object.entries(steps)) {
+      const row = document.createElement('div'), state = document.createElement('b');
+      row.append('> ' + label.toUpperCase(), state); log.append(row); rows[key] = state;
     }
-    (async () => {
-      log.textContent = '';
-      for (const [k, label, fake] of STEPS) {
-        if (failed) return;
-        const row = document.createElement('div'), txt = document.createElement('span'), cur = document.createElement('span');
-        cur.className = 'bt-cur'; row.append(txt, cur); log.appendChild(row);
-        await type(txt, '> ' + label.toUpperCase() + ' ');
-        if (fake) setTimeout(() => mark(k), fake);
-        await type(txt, '.'.repeat(Math.max(3, W - label.length - 3)));
-        await until(k); if (failed) return;
-        cur.remove(); const ok = document.createElement('b'); ok.className = 'ok'; ok.textContent = ' OK'; row.appendChild(ok);
+    function progress() {
+      const waiting = Object.keys(steps).filter(k => !(k in times));
+      for (const k of waiting) {
+        const next = k === waiting[0];
+        rows[k].className = next ? 'bt-cur' : '';
+        rows[k].textContent = next ? '' : '—';
       }
-      const row = document.createElement('div'); row.className = 'bt-ready'; log.appendChild(row);
-      await type(row, '> READY'); await sleep(quick ? 0 : 400);
-      finished = true; times.shown = Math.round(performance.now()); box.classList.add('out'); for (const f of after) f();
-      setTimeout(() => { box.hidden = true; }, 600);
-    })();
-    setTimeout(() => { for (const [k] of STEPS) mark(k); }, BOOT_MAX);
+      if (!waiting.length) { status.textContent = '> READY'; return; }
+      const pending = steps[waiting[0]].toLowerCase();
+      status.textContent = slow ? `Still waiting for ${pending}. You can keep waiting or retry if your connection dropped.`
+        : `Preparing ${pending}…`;
+    }
+    progress();
+    const notice = setTimeout(() => {
+      slow = true; progress(); retry.hidden = false;
+    }, 15000);
+    function mark(k) {
+      if (finished || failed || k in times) return;
+      times[k] = Math.round(performance.now());
+      rows[k].className = 'ok'; rows[k].textContent = 'OK'; progress();
+    }
+    function fail(message, key) {
+      if (finished || failed) return;
+      failed = true; clearTimeout(notice);
+      for (const row of Object.values(rows)) if (row.classList.contains('bt-cur')) {
+        row.className = ''; row.textContent = '—';
+      }
+      if (key) { rows[key].className = 'failed'; rows[key].textContent = 'FAILED'; }
+      box.classList.add('failed'); welcome.inert = true;
+      status.textContent = message;
+      retry.hidden = false; retry.focus();
+    }
     return {
       done: mark, times,
       after(f) { if (finished) f(); else after.push(f); },
-      frame(ms) {           // from the render loop: once the city, streets and friendlies are in, wait for 4 smooth frames
-        if (done.has('warm') || !done.has('city') || !done.has('roads') || !done.has('friendly')) return;
-        frames = ms < 70 ? frames + 1 : 0; if (frames >= 4 || document.hidden) mark('warm');
+      frame(ms) {
+        if (finished || failed || document.hidden || !('city' in times) || !('roads' in times) || !('friendly' in times)) return;
+        // Prefer four stable frames, but don't strand a slow GPU forever.
+        // Even the fallback requires twelve real renders after setup.
+        smooth = ms < 70 ? smooth + 1 : 0;
+        if (++frames < 12 && smooth < 4) return;
+        mark('warm'); finished = true; clearTimeout(notice);
+        times.shown = Math.round(performance.now()); retry.hidden = true;
+        removeEventListener('keydown', blockShortcut);
+        for (const el of locked) el.inert = false;
+        box.classList.add('out'); setTimeout(() => { box.hidden = true; }, 600);
+        for (const f of after) f();
       },
-      fail(msg) { failed = true; box.hidden = false; box.classList.remove('out'); log.textContent = msg; }
+      fail,
+      error(key, err) {
+        console.error('Startup failed:', key, err);
+        fail(`${steps[key]} could not load. Check your connection and retry.`, key);
+      }
     };
   })();
   window.__boot = BOOT;
@@ -62,7 +90,11 @@
     if (!r.ok) throw new Error(name + ' (' + r.status + ')');
     return as === 'json' ? r.json() : as === 'url' ? URL.createObjectURL(await r.blob()) : r.arrayBuffer();
   }
-  const [demJ, SKETCH, PHOTO] = await Promise.all([load('dem.json', 'json'), load('ops.json', 'json'), load('photo.jpg', 'url')]);
+  const [demJ, SKETCH, PHOTO] = await Promise.all([
+    load('dem.json', 'json').catch(e => { BOOT.error('terrain', e); throw e; }),
+    load('ops.json', 'json').catch(e => { BOOT.error('friendly', e); throw e; }),
+    load('photo.jpg', 'url').catch(e => { BOOT.error('imagery', e); throw e; })
+  ]);
   // Friendly positions ride with the scenario (Lee, 2026-11-15): the working scenario's list when it has one, else
   // data/ops.json. Each: { name, note, e, n, h, kind, look } — kind 'camera' is a fixed pan/zoom camera instead of an
   // observer; look (optional) is the direction the view starts in, mils grid (else the centre of the battlespace).
@@ -94,6 +126,7 @@
   }
   // a student waits for the instructor's list
   if (!(q => q.get('role') === 'student' || q.has('join'))(new URLSearchParams(location.search))) try { const s = JSON.parse(localStorage.getItem(OPS_KEY)); if (validOps(s)) SKETCH.ops = s; } catch (e) {}
+  if (!validOps(SKETCH.ops)) return BOOT.error('friendly', new Error('Invalid observer list'));
   const demGz = Uint8Array.from(atob(demJ.data), c => c.charCodeAt(0)).buffer;
   const OCEAN = 'rgb(19,71,106)';     // the photo's deep-water colour, for sea beyond the data
   // ---- terrain: NX x NY heights in decimetres, row 0 = north, -1 = no data (sea)
@@ -107,7 +140,9 @@
   // some servers unzip a .gz on the way out and some don't: unpack only if the bytes are still gzip (1f 8b)
   const gz = new Uint8Array(demGz, 0, 2), packed = gz[0] === 0x1f && gz[1] === 0x8b;
   const buf = packed ? await new Response(new Blob([demGz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer() : demGz;
-  const dm = new Int16Array(buf); BOOT.done('terrain');
+  const dm = new Int16Array(buf);
+  if (dm.length !== NX * NY) return BOOT.error('terrain', new Error('Incorrect terrain grid size'));
+  BOOT.done('terrain');
   const H = new Float32Array(NX * NY);
   for (let i = 0; i < NX * NY; i++) H[i] = dm[i] < 0 ? 0 : dm[i] / 10;
   // Clip the terrain to the NAIP imagery footprint (outside it the photo is only a painted relief fill, and the
@@ -338,7 +373,11 @@ void main(){
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   const reliefMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const tex = await new THREE.TextureLoader().loadAsync(PHOTO); BOOT.done('imagery');
+  let tex;
+  try { tex = await new THREE.TextureLoader().loadAsync(PHOTO); }
+  catch (e) { return BOOT.error('imagery', e); }
+  finally { URL.revokeObjectURL(PHOTO); }
+  BOOT.done('imagery');
   tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); tex.encoding = THREE.sRGBEncoding;
   const photoMat = new THREE.MeshLambertMaterial({ map: tex, vertexColors: true });
   // ---- WATER: one shader function used by the ground (where the elevation data says sea, harbour or canal) and the
@@ -1144,6 +1183,7 @@ vec3 gradeGround(vec3 base, vec3 lit){
     async function grid(b64) {
       const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
       const raw = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+      if (raw.byteLength !== NX * NY * 2) throw new Error('Incorrect visibility grid size');
       const a = new Int16Array(raw), out = new Float32Array(a.length);
       for (let i = 0; i < a.length; i++) out[i] = a[i] / 10;
       return out;
@@ -1778,9 +1818,8 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       const city = load('city.json', 'json');
       const mask = loadBake('urban.png', 1024, 853);
       const surface = loadBake('ground.webp', tex.image.width, tex.image.height);
-      let d;
-      try { d = await city; }
-      catch (e) { console.warn('city.json not loaded:', e.message); if (metaEl) metaEl.textContent = 'Buildings and trees: data not found.'; BOOT.done('city'); return; }
+      const d = await city;
+      if (!Array.isArray(d.b) || !d.b.length || !Array.isArray(d.t) || d.t.length % 4) throw new Error('Invalid city data');
       mask.then(installMask).catch(e => console.warn('Mask unavailable', e));
       surface.then(installGround).catch(e => console.warn('Ground paint unavailable', e));
       const t0 = performance.now();
@@ -1817,7 +1856,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       selectGround();
       blockers(); if (VS.op) runViewshed();
     }
-    init();
+    init().catch(e => BOOT.error('city', e));
     return { set, setRoofs, selectGround, roofAt, treeTick: (cams, force) => { if (treeLOD) treeLOD.update(cams, force); }, solidAt: (x, z) => roofAt(x, z, true) !== null, get ready() { return st.ready; }, debug: { st, P, roofAt, idx, get HB() { return HB; }, bGrp, tGrp } };
   })();
   window.__city = CITY.debug; window.__trees = CITY.treeTick;
@@ -1907,7 +1946,8 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
     const lin = v => Math.pow(v / 255, 2.2);
     const ASPH = [[86, 88, 92], [98, 99, 102], [116, 116, 114]].map(c => c.map(lin)), KERB = [184, 182, 174].map(lin);
     (async () => {
-      let d; try { d = await load('roads.json', 'json'); } catch (e) { console.warn('roads.json not loaded:', e.message); BOOT.done('roads'); return; }
+      const d = await load('roads.json', 'json');
+      if (!Array.isArray(d.r) || !d.r.length) throw new Error('Invalid road network');
       // trimmed edge (TRIM): cut each road where the false land begins, keeping the pieces in play
       d.r = d.r.flatMap(([wd, cls, f]) => {
         const out = []; let run = [];
@@ -2072,7 +2112,7 @@ float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       ROADNET = buildRoadNet(d.r);
       if (onRoadNet) onRoadNet(); BOOT.done('roads');
       addSurfacePaint().catch(err => console.warn('Optional surface paint unavailable', err));
-    })();
+    })().catch(e => BOOT.error('roads', e));
     // One indexed, non-pickable layer under Hybrid. Never part of the road
     // network, depth buffer, visibility calculations or boot dependencies.
     async function addSurfacePaint() {
@@ -5707,10 +5747,13 @@ void main(){
     // Default set (Lee's KML v1.2 converted): { lps: [{ fam, name, e, n }] } (an old rounds field is ignored)
     let savedLPs = null; try { savedLPs = JSON.parse(localStorage.getItem(STORE.lps)); } catch (e) {}
     // a room's student starts with none: it gets the host's
-    (NET.client ? Promise.resolve(null) : Array.isArray(savedLPs) ? Promise.resolve({ lps: savedLPs }) : fetch('data/uas.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null)).then(j => {
-      if (!j || !Array.isArray(j.lps)) return;
+    // Even a saved list must wait until the controls below are initialized.
+    const initialLPs = NET.client ? Promise.resolve({ lps: [] }) :
+      Array.isArray(savedLPs) ? Promise.resolve({ lps: savedLPs }) : load('uas.json', 'json');
+    initialLPs.then(j => {
+      if (!Array.isArray(j.lps)) throw new Error('Invalid launch point list');
       for (const l of j.lps) if (FAMS[l.fam]) { const p = toLocal(l.e, l.n); addLP(l.fam, p.x, p.z, l.name); }
-    }).catch(() => {}).then(() => { lpsReady = true; BOOT.done('friendly'); });
+    }).then(() => { lpsReady = true; BOOT.done('friendly'); }).catch(e => BOOT.error('friendly', e));
 
     // ---- drones
     function launch(lp, type, target) {
@@ -7900,5 +7943,5 @@ void main(){
     // testing aid: window.__frame() runs one frame by hand (a page in a hidden window gets no animation frames)
     if (!window.__frame) window.__frame = () => loop(performance.now(), true);
   })();
-})().catch(err => { const m = 'The terrain could not load in this browser: ' + err.message;
+})().catch(err => { const m = 'Sandbox could not start in this browser. ' + (err.message || 'Please retry.');
   if (window.__boot) window.__boot.fail(m); else { const l = document.getElementById('loading'); l.hidden = false; l.textContent = m; } });
