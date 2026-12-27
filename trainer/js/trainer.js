@@ -185,8 +185,6 @@
   //      (enemy, enemy routes, civilians, bursts, smoke). Students see the battlefield only through an OP or a UAS feed.
   //      Elements marked class="instr-only" in index.html are hidden for students by trainer.css.
   const STUDENT = (q0 => q0.get('role') === 'student' || q0.has('join'))(new URLSearchParams(location.search));   // ?join=CODE is a student link
-  const campusMode = new URLSearchParams(location.search).get('campus');
-  const campusEnabled = campusMode === 'full' || campusMode === 'mixed';
   document.body.classList.toggle('role-student', STUDENT);
   window.__role = STUDENT ? 'student' : 'instructor';
   // ---- live session (multiplayer). ?room=CODE: an instructor hosts it (runs the whole sim); ?join=CODE&cs=CALLSIGN joins it
@@ -512,21 +510,23 @@ vec3 gradeGround(vec3 base, vec3 lit){
     return new THREE.CanvasTexture(c);
   })();
   photoMat.extensions = { derivatives: true };
-  // Hybrid ground: in built-up blocks the photo (leaning walls, frozen shadows, blur) fades to plain pavement and the
-  // map roads are drawn on top; open ground keeps the photo. URBAN.map is a quarter-size mask made by CITY.
+  // Hybrid uses the same terrain and map slot as Photo. The quarter-size
+  // mask retains the old pavement mix as a fallback while paint loads.
   const URBAN = { map: { value: new THREE.DataTexture(new Uint8Array(4), 1, 1) }, on: { value: 1 },
-    shade: { value: new THREE.Vector2(0.72, 0.32) } };
+    pavement: { value: 1 }, shade: { value: new THREE.Vector2(0.72, 0.32) } };
+  URBAN.map.value.needsUpdate = true;
   photoMat.onBeforeCompile = sh => {
     sh.uniforms.fadeMap = { value: fadeTex }; sh.uniforms.waterMap = { value: waterTex }; waterUniforms(sh);
     sh.uniforms.urbanMap = URBAN.map; sh.uniforms.urbanOn = URBAN.on; sh.uniforms.shadeStrength = URBAN.shade;
+    sh.uniforms.pavementMix = URBAN.pavement;
     sh.vertexShader = 'varying vec3 vWW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vWW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = 'uniform sampler2D fadeMap;\nuniform sampler2D waterMap;\nuniform sampler2D urbanMap;\nuniform float urbanOn;\nuniform vec2 shadeStrength;\nvarying vec3 vWW;\n' + GRADE_GLSL + WATER_GLSL + HAZE_GLSL + sh.fragmentShader.replace('void main() {', WATER_MAIN).replace('#include <color_fragment>',
+    sh.fragmentShader = 'uniform sampler2D fadeMap;\nuniform sampler2D waterMap;\nuniform sampler2D urbanMap;\nuniform float urbanOn, pavementMix;\nuniform vec2 shadeStrength;\nvarying vec3 vWW;\n' + GRADE_GLSL + WATER_GLSL + HAZE_GLSL + sh.fragmentShader.replace('void main() {', WATER_MAIN).replace('#include <color_fragment>',
       '#ifdef USE_COLOR\n  diffuseColor.rgb = mix(vColor, diffuseColor.rgb, texture2D(fadeMap, vUv).r);\n#endif\n' +
       `  {
         vec3 urban = texture2D(urbanMap, vUv).rgb * urbanOn;
         float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
         vec3 pavement = mix(vec3(0.265, 0.255, 0.232), vec3(lum), 0.27);
-        diffuseColor.rgb = mix(diffuseColor.rgb, pavement, urban.r * 0.86);
+        diffuseColor.rgb = mix(diffuseColor.rgb, pavement, urban.r * 0.86 * pavementMix);
         diffuseColor.rgb *= 1.0 - vec3(1.0, 0.94, 0.83) * min(0.66, dot(urban.gb, shadeStrength));
       }`)
       .replace('gl_FragColor = vec4( outgoingLight, diffuseColor.a );', 'outgoingLight = gradeGround(diffuseColor.rgb, outgoingLight);\n  { vec4 wm = texture2D(waterMap, vUv); if (wm.r > 0.004) outgoingLight = mix(outgoingLight, waterShade(outgoingLight, vWW, wm.g), wm.r); }\n  outgoingLight = hazeOver(shadeOver(outgoingLight, vWW), vWW);\n  gl_FragColor = vec4( outgoingLight, diffuseColor.a );');   // r128 has no output_fragment chunk
@@ -589,20 +589,6 @@ vec3 gradeGround(vec3 base, vec3 lit){
     }
     const near = (m, c) => Math.max(0, c.position.distanceTo(m.geometry.boundingSphere.center) - m.geometry.boundingSphere.radius);
     const key = new Array(tiles.length).fill(''), now = new Array(tiles.length).fill(1);
-    // The optional campus follows 10 m triangles. At island distances let
-    // the normal ground take over rather than forcing finer terrain LOD.
-    let campusMesh = null, campusTiles;
-    function registerCampus(mesh) {
-      mesh.geometry.computeBoundingBox();
-      const { min, max } = mesh.geometry.boundingBox;
-      campusTiles = [];
-      tiles.forEach((m, n) => {
-        const { tx, ty, x1, y1 } = m.userData.tile;
-        if (max.x >= tx * CELL - HW + CELL / 2 && min.x <= x1 * CELL - HW + CELL / 2 &&
-            max.z >= ty * CELL - HH + CELL / 2 && min.z <= y1 * CELL - HH + CELL / 2) campusTiles.push(n);
-      });
-      campusMesh = mesh;
-    }
     function fit() {                           // apply the strides in 'now', with each edge matched to its neighbour
       tiles.forEach((m, n) => {
         const s = now[n], at = (dc, dr) => { const c = n % COLS + dc, q = n + dc + dr * COLS; return c < 0 || c >= COLS || q < 0 || q >= tiles.length ? s : Math.max(s, now[q]); };
@@ -620,10 +606,9 @@ vec3 gradeGround(vec3 base, vec3 lit){
         const hi = wanted(d), lo = wanted(d / BAND);     // inside the band around a change, stay put so the level doesn't flicker
         if (now[n] < lo || now[n] > hi) now[n] = hi;
       });
-      if (campusMesh) campusMesh.visible = campusTiles.every(n => now[n] === 1);
       fit();
     }
-    return { update, registerCampus, debug: { now, wanted } };
+    return { update, debug: { now, wanted } };
   })();
   window.__ground = GROUND;
   function tileBounds() {
@@ -1233,7 +1218,7 @@ vec3 gradeGround(vec3 base, vec3 lit){
         const part = { rings, base, top, rgb: b[2] & 0xffffff, style, home, footprint: P[k] };
         // Blaisdell Arena: the lidar resolves the lower arcade, upper drum
         // and centre cap as separate parts. Reuse them, including their holes.
-        if (campusEnabled && Math.abs((x0 + x1) / 20 + 1857) < 3 && Math.abs((z0 + z1) / 20 + 667) < 3) {
+        if (Math.abs((x0 + x1) / 20 + 1857) < 3 && Math.abs((z0 + z1) / 20 + 667) < 3) {
           if (span > 100 && span < 110) part.arena = 'arcade';
           else if (span > 80 && span < 90) part.arena = 'drum';
           else if (span > 14 && span < 18 && height > 25) part.arena = 'cap';
@@ -1513,93 +1498,63 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
         }
       }
     }
-    // The ground photo still shows every roof, so with 3D buildings each roof appears twice and the eye can't tell
-    // roof from ground. Paint the footprints out of the ground copy (filled from the surrounding ground, toned toward
-    // pavement) and darken a soft ring at each base. Roofs keep the original photo. Buildings off -> original ground.
     let groundTex = null;
-    async function loadBake() {
+    async function loadBake(name, w, h) {
       let url;
       try {
-        url = await load('urban.png', 'url');
+        url = await load(name, 'url');
         const img = new Image(); img.src = url; await img.decode();
-        if (img.width !== 1024 || img.height !== 853) throw new Error('Unexpected urban mask size');
+        if (img.width !== w || img.height !== h) throw new Error('Unexpected dimensions');
         return img;
-      } catch (e) { console.warn('Using local urban coverage without baked shade:', e.message); return null; }
+      } catch (e) { console.warn('Optional ' + name + ' unavailable:', e.message); return null; }
       finally { if (url) URL.revokeObjectURL(url); }
     }
-    function cleanGround(bake) {
-      // blurs run on a quarter-size copy (full-size canvas blurs froze some browsers); only the cut-out and the
-      // pavement tint are drawn at full size
-      const t0 = performance.now();
-      const img = tex.image, w = img.width, h = img.height, WP = (NX - 1) * CELL, HP = (NY - 1) * CELL;
-      // footprints are traced straight into each context (a shared Path2D with ~55k outlines took over a minute to build)
-      const XS = [];                  // one entry per building part: its rings in canvas pixels
-      for (const p of P) XS.push(p.r.map(r => {
-        const q = new Float32Array(r.length);
-        for (let i = 0; i < r.length; i += 2) { q[i] = (r[i] / 10 + WP / 2) / WP * w; q[i + 1] = (r[i + 1] / 10 + HP / 2) / HP * h; }
-        return q;
-      }));
-      const fillFp = ctx => {         // many small fills: one fill of a 55k-outline path took over a minute
-        for (const rings of XS) {
-          ctx.beginPath();
-          for (const q of rings) { ctx.moveTo(q[0], q[1]); for (let i = 2; i < q.length; i += 2) ctx.lineTo(q[i], q[i + 1]); ctx.closePath(); }
-          ctx.fill('evenodd');
-        }
-      };
-      const mk = (cw, ch) => { const c = document.createElement('canvas'); c.width = cw; c.height = ch; return [c, c.getContext('2d')]; };
-      const sw = w >> 2, shh = h >> 2;
-      // full size: photo with the footprints cut out
-      const [A, a] = mk(w, h); a.drawImage(img, 0, 0); a.globalCompositeOperation = 'destination-out'; fillFp(a);
-      // quarter size: the surrounding ground smeared into the holes, and a soft footprint mask for the base ring
-      const [S, sctx] = mk(sw, shh);
-      sctx.fillStyle = '#86857f'; sctx.fillRect(0, 0, sw, shh);
-      sctx.filter = 'blur(6px)'; sctx.drawImage(A, 0, 0, sw, shh); sctx.filter = 'blur(2px)'; sctx.drawImage(A, 0, 0, sw, shh); sctx.filter = 'none';
-      const [M, m] = mk(sw, shh);
-      const [M0, m0] = mk(sw, shh);
-      m0.fillStyle = '#fff'; m0.fillRect(0, 0, sw, shh); m0.scale(0.25, 0.25); m0.fillStyle = 'rgb(150,150,150)'; fillFp(m0);
-      m.fillStyle = '#fff'; m.fillRect(0, 0, sw, shh); m.filter = 'blur(3px)'; m.drawImage(M0, 0, 0); m.filter = 'none';
-      const t1 = performance.now();
-      const [O, o] = mk(w, h);
-      o.imageSmoothingEnabled = true; o.drawImage(S, 0, 0, w, h); o.drawImage(A, 0, 0);
-      o.globalAlpha = 0.35; o.fillStyle = '#7f7e79'; fillFp(o); o.globalAlpha = 1;      // toward pavement
-      o.globalCompositeOperation = 'multiply'; o.drawImage(M, 0, 0, w, h); o.globalCompositeOperation = 'source-over';   // base ring
-      // tools/bake_island.py packs pavement, building shade and canopy into the old mask's one read.
-      // Apply the same ragged edge as the city; the offline raster includes parts outside play.
-      if (bake) {
-        const [mask, ctx] = mk(sw, shh);
-        ctx.drawImage(bake, 0, 0);
-        const pixels = ctx.getImageData(0, 0, sw, shh), data = pixels.data;
-        for (let y = 0; y < shh; y++) for (let x = 0; x < sw; x++) {
-          const i = (y * sw + x) * 4;
-          if (!(data[i] | data[i + 1] | data[i + 2])) continue;
-          const edge = edgeAt(((x + 0.5) / sw - 0.5) * WP, ((y + 0.5) / shh - 0.5) * HP);
-          if (edge >= 0.98) continue;
-          const k = THREE.MathUtils.smoothstep(edge, 0.75, 0.98);
-          data[i] *= k; data[i + 1] *= k; data[i + 2] *= k;
-        }
-        ctx.putImageData(pixels, 0, 0);
-        URBAN.map.value = new THREE.CanvasTexture(mask);
-      } else {
-        const [Dn, dn] = mk(sw, shh); dn.filter = 'blur(5px)'; dn.drawImage(M0, 0, 0); dn.filter = 'none';
-        const dd = dn.getImageData(0, 0, sw, shh).data;
-        const [Pq, pq] = mk(sw, shh); pq.drawImage(img, 0, 0, sw, shh); const pd = pq.getImageData(0, 0, sw, shh).data;
-        const [U, uc] = mk(sw, shh), ud = uc.createImageData(sw, shh), u8 = ud.data;
-        for (let i = 0; i < sw * shh; i++) {
-          const cov = (255 - dd[i * 4]) / 105, R = pd[i * 4], G = pd[i * 4 + 1], B = pd[i * 4 + 2];
-          let u = Math.min(1, Math.max(0, (cov - 0.06) / 0.16));
-          if (G > R + 6 && G > B + 2) u *= 0.15;            // grass and trees stay photo
-          if (B > R + 12 && G > R) u = 0;                    // water stays water
-          u8[i * 4] = Math.round(u * 255); u8[i * 4 + 3] = 255;
-        }
-        uc.putImageData(ud, 0, 0);
-        const [U2, u2] = mk(sw, shh); u2.filter = 'blur(1.5px)'; u2.drawImage(U, 0, 0);
-        URBAN.map.value = new THREE.CanvasTexture(U2);
+    function selectGround() {
+      const generated = groundTex && st.buildings && URBAN.on.value;
+      photoMat.map = generated ? groundTex : tex;
+      URBAN.pavement.value = generated ? 0 : 1;
+    }
+    function installMask(bake) {
+      if (!bake) return;
+      const start = performance.now(), sw = bake.width, shh = bake.height;
+      const mask = document.createElement('canvas'); mask.width = sw; mask.height = shh;
+      const ctx = mask.getContext('2d');
+      ctx.drawImage(bake, 0, 0);
+      const pixels = ctx.getImageData(0, 0, sw, shh), data = pixels.data;
+      const WP = (NX - 1) * CELL, HP = (NY - 1) * CELL;
+      for (let y = 0; y < shh; y++) for (let x = 0; x < sw; x++) {
+        const i = (y * sw + x) * 4;
+        if (!(data[i] | data[i + 1] | data[i + 2])) continue;
+        const edge = edgeAt(((x + 0.5) / sw - 0.5) * WP, ((y + 0.5) / shh - 0.5) * HP);
+        if (edge >= 0.98) continue;
+        const k = THREE.MathUtils.smoothstep(edge, 0.75, 0.98);
+        data[i] *= k; data[i + 1] *= k; data[i + 2] *= k;
       }
+      ctx.putImageData(pixels, 0, 0);
+      URBAN.map.value.dispose();
+      URBAN.map.value = new THREE.CanvasTexture(mask);
       URBAN.map.value.minFilter = THREE.LinearFilter;
       URBAN.map.value.generateMipmaps = false;
-      groundTex = new THREE.CanvasTexture(O); groundTex.encoding = THREE.sRGBEncoding; groundTex.anisotropy = tex.anisotropy;
-      photoMat.map = st.buildings ? groundTex : tex; photoMat.needsUpdate = true;
-      st.groundMs = [Math.round(t1 - t0), Math.round(performance.now() - t1)];
+      st.groundMs[0] = Math.round(performance.now() - start);
+    }
+    // Composite once into the old cleaned-photo slot. The transparent
+    // source is decoded on the CPU, never bound as another WebGL map.
+    function installGround(paint) {
+      if (!paint) return;
+      const start = performance.now(), canvas = document.createElement('canvas');
+      canvas.width = paint.width; canvas.height = paint.height;
+      const ctx = canvas.getContext('2d', { alpha: false });
+      ctx.drawImage(tex.image, 0, 0);
+      ctx.drawImage(paint, 0, 0);
+      paint.removeAttribute('src');
+      groundTex = new THREE.CanvasTexture(canvas);
+      groundTex.encoding = tex.encoding; groundTex.anisotropy = tex.anisotropy;
+      selectGround();
+      // Free the original GPU copy when neither ground nor roofs need it.
+      // Its image stays available for water, trees and later Photo toggles.
+      if (photoMat.map !== tex && roofStyle === 'plain') tex.dispose();
+      st.groundMs[1] = Math.round(performance.now() - start);
+      st.generated = true;
     }
     // ---- tree culling (perf, 2026-11-03): trees are drawn only in 250 m cells some camera (main view or an open UAS feed)
     //      can see, in three levels of detail by distance (all devices): full trees close in; past TREE_NEAR a 20-triangle
@@ -1783,14 +1738,17 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
     }
     const metaEl = document.getElementById('city-meta');
     async function init() {
-      const bake = loadBake();
+      // Neither image gates the city, visibility grids or initial frame.
+      st.groundMs = [0, 0];
+      loadBake('urban.png', 1024, 853).then(installMask).catch(e => console.warn('Mask unavailable', e));
+      loadBake('ground.webp', tex.image.width, tex.image.height).then(installGround).catch(e => console.warn('Ground paint unavailable', e));
       let d;
       try { d = await load('city.json', 'json'); }
       catch (e) { console.warn('city.json not loaded:', e.message); if (metaEl) metaEl.textContent = 'Buildings and trees: data not found.'; BOOT.done('city'); return; }
       const t0 = performance.now();
       [OB, OT] = await Promise.all([grid(d.ob), grid(d.ot)]);
       // A slow optional asset must not hold up the city or observer visibility.
-      const [mask, paint] = await Promise.all([Promise.race([bake, new Promise(resolve => setTimeout(resolve, 250, null))]), paintWithinBudget()]);
+      const paint = await paintWithinBudget();
       { // trimmed edge (TRIM): drop buildings and trees out in the false land, where they would stand bright in the shadow
         d.b = d.b.filter(b => edgeAt(b[3][0] / 10, b[3][1] / 10) > 0.75);
         const t = []; for (let i = 0; i < d.t.length; i += 4) if (edgeAt(d.t[i] / 10, d.t[i + 1] / 10) > 0.75) t.push(d.t[i], d.t[i + 1], d.t[i + 2], d.t[i + 3]); d.t = t; }
@@ -1805,7 +1763,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
             if (rr >= 0 && cc >= 0 && rr < NY && cc < NX && Math.hypot((cc + 0.5) * CELL - HW - x, (rr + 0.5) * CELL - HH - z) <= r + CELL / 2) OT[rr * NX + cc] = 0;
         }
         d.t = t; }
-      buildBuildings(d.b, paint); cleanGround(mask); buildTrees(d.t);
+      buildBuildings(d.b, paint); buildTrees(d.t);
       st.parts = d.b.length; st.trees_n = d.t.length / 4; st.ms = Math.round(performance.now() - t0);
       grp.scale.y = ex; grp.visible = true; bGrp.visible = st.buildings; tGrp.visible = st.trees;
       st.ready = true; blockers(); if (VS.op) runViewshed(); if (onCityReady) onCityReady(); fillOpList(); BOOT.done('city');
@@ -1818,11 +1776,11 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
     function set(which, on) {
       st[which] = on; (which === 'buildings' ? bGrp : tGrp).visible = on;
       URBAN.shade.value.set(st.buildings ? 0.72 : 0, st.trees ? 0.32 : 0);
-      if (which === 'buildings' && groundTex) { photoMat.map = on ? groundTex : tex; photoMat.needsUpdate = true; }
+      if (which === 'buildings') selectGround();
       blockers(); if (VS.op) runViewshed();
     }
     init();
-    return { set, setRoofs, roofAt, treeTick: (cams, force) => { if (treeLOD) treeLOD.update(cams, force); }, solidAt: (x, z) => roofAt(x, z, true) !== null, get ready() { return st.ready; }, debug: { st, P, roofAt, idx, get HB() { return HB; }, bGrp, tGrp } };
+    return { set, setRoofs, selectGround, roofAt, treeTick: (cams, force) => { if (treeLOD) treeLOD.update(cams, force); }, solidAt: (x, z) => roofAt(x, z, true) !== null, get ready() { return st.ready; }, debug: { st, P, roofAt, idx, get HB() { return HB; }, bGrp, tGrp } };
   })();
   window.__city = CITY.debug; window.__trees = CITY.treeTick;
 
@@ -2075,42 +2033,12 @@ float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       window.__roadsStat = { roads: d.r.length, verts: v, tris: I.length / 3, bays };
       ROADNET = buildRoadNet(d.r);
       if (onRoadNet) onRoadNet(); BOOT.done('roads');
-      addSurfacePaint('surfaces.bin', 'surface paint', 2).then(mesh => {
-        window.__roadsStat.paintTris = mesh.geometry.index.count / 3;
-      }).catch(err => console.warn('Optional surface paint unavailable', err));
-      // Opt-in school comparison. Draw after terrain (1), before the existing
-      // track and court paint (2). No request or mesh on the normal URL.
-      if (campusEnabled) {
-        addSurfacePaint(`campus-${campusMode}.bin`, 'campus ground', 1.5, 'image/webp').then(mesh => {
-          mesh.material.onBeforeCompile = campusShade;
-          GROUND.registerCampus(mesh);
-          window.__roadsStat.campusTris = mesh.geometry.index.count / 3;
-        }).catch(err => console.warn('Optional campus ground unavailable', err));
-      }
+      addSurfacePaint().catch(err => console.warn('Optional surface paint unavailable', err));
     })();
-    // Alpha holds baked building transmission, not opacity. Reuse the
-    // island's canopy mask once per vertex on devices that support it.
-    function campusShade(sh) {
-      sh.uniforms.shadeStrength = URBAN.shade;
-      sh.uniforms.urbanMap = URBAN.map;
-      sh.vertexShader = 'uniform sampler2D urbanMap;\nvarying float canopy;\n' + sh.vertexShader.replace(
-        '#include <begin_vertex>', `#include <begin_vertex>
-          canopy = 0.0;
-          #ifdef VERTEX_TEXTURES
-            vec2 groundUV = 0.5 + position.xz / vec2(${(NX - 1) * CELL}.0, -${(NY - 1) * CELL}.0);
-            canopy = texture2D(urbanMap, groundUV).b;
-          #endif`);
-      sh.fragmentShader = 'uniform vec2 shadeStrength;\nvarying float canopy;\n' + sh.fragmentShader.replace(
-        '#include <map_fragment>', `#include <map_fragment>
-          float shade = dot(vec2(1.0 - diffuseColor.a, canopy), shadeStrength);
-          diffuseColor.rgb *= 1.0 - vec3(1.0, 0.94, 0.83) * min(0.66, shade);
-          diffuseColor.a = 1.0;`);
-    }
-
-    // Indexed, non-pickable layers under Hybrid. Never part of the road
+    // One indexed, non-pickable layer under Hybrid. Never part of the road
     // network, depth buffer, visibility calculations or boot dependencies.
-    async function addSurfacePaint(file, name, order, type = 'image/png') {
-      const bytes = await load(file);
+    async function addSurfacePaint() {
+      const bytes = await load('surfaces.bin');
       const raw = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
       const [n, count] = new Uint32Array(raw, 0, 2);
       const xz = new Int16Array(raw, 8, n * 4), packed = new Uint16Array(raw, 8, n * 4);
@@ -2126,7 +2054,7 @@ float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
         pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
         uv[i * 2] = packed[i * 4 + 2]; uv[i * 2 + 1] = packed[i * 4 + 3];
       }
-      const url = URL.createObjectURL(new Blob([raw.slice(8 + n * 8 + count * 2)], { type }));
+      const url = URL.createObjectURL(new Blob([raw.slice(8 + n * 8 + count * 2)], { type: 'image/png' }));
       let map;
       try { map = await new THREE.TextureLoader().loadAsync(url); } finally { URL.revokeObjectURL(url); }
       map.flipY = false; map.encoding = THREE.sRGBEncoding;
@@ -2136,9 +2064,8 @@ float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       g.setIndex(new THREE.BufferAttribute(indices.slice(), 1));
       const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map, depthWrite: false,
         polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
-      mesh.name = name; mesh.renderOrder = order; mesh.raycast = () => {};
-      grp.add(mesh);
-      return mesh;
+      mesh.name = 'surface paint'; mesh.renderOrder = 2; mesh.raycast = () => {};
+      grp.add(mesh); window.__roadsStat.paintTris = count / 3;
     }
     return { grp };
   })();
@@ -2570,6 +2497,7 @@ void main(){
   const gh = document.getElementById('gr-hybrid'), gp = document.getElementById('gr-photo'), gr = document.getElementById('gr-relief');
   function groundMode(m) {
     ground.material = m === 'relief' ? reliefMat : photoMat; URBAN.on.value = m === 'hybrid' ? 1 : 0;
+    CITY.selectGround();
     if (window.__roads) window.__roads.visible = m === 'hybrid';
     for (const [b, k] of [[gh, 'hybrid'], [gp, 'photo'], [gr, 'relief']]) if (b) b.setAttribute('aria-pressed', String(k === m));
   }
@@ -3317,7 +3245,7 @@ void main(){
   window.__fires = FIRES.debug; window.__view = { camera, controls, toLocal, heightAt, renderer, scene }; window.__firesHook = () => { FIRES.onExaggeration(); if (typeof OPFOR !== 'undefined') OPFOR.onExaggeration(); };
   // Explicit comparison links only: start the instructor's free camera at
   // the same spot in all three builds. No change to observer or feed cameras.
-  if (!STUDENT && (campusEnabled || campusMode === 'baseline') && new URLSearchParams(location.search).get('tour') === '1') {
+  if (!STUDENT && new URLSearchParams(location.search).get('tour') === '1') {
     document.getElementById('wl-start').addEventListener('click', () => {
       camera.position.set(-1480, 377, -185); controls.target.set(-1615, 6, -520);
     }, { once: true });
