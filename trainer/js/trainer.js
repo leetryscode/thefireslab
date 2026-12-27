@@ -10,6 +10,10 @@
     const steps = { terrain: 'Terrain', imagery: 'Imagery', city: 'City and sight lines',
       roads: 'Street network', friendly: 'Friendly positions', warm: 'First frames' };
     const rows = {}, times = {}, after = [];
+    // Defer large model downloads with stand-ins. Aircraft and boats without
+    // placeholders still load immediately.
+    let startModels, paintDeadline = 0;
+    const mapReady = new Promise(resolve => { startModels = resolve; });
     let finished = false, failed = false, slow = false, frames = 0, smooth = 0;
     const locked = [...document.body.children].filter(el =>
       el !== box && el !== welcome && el.tagName !== 'SCRIPT' && !el.inert);
@@ -43,6 +47,7 @@
       if (finished || failed || k in times) return;
       times[k] = Math.round(performance.now());
       rows[k].className = 'ok'; rows[k].textContent = 'OK'; progress();
+      if ((k === 'city' && 'roads' in times) || (k === 'roads' && 'city' in times)) startModels();
     }
     function fail(message, key) {
       if (finished || failed) return;
@@ -56,10 +61,14 @@
       retry.hidden = false; retry.focus();
     }
     return {
-      done: mark, times,
+      done: mark, times, mapReady,
+      // Only cover an in-progress local decode, never wait for the optional
+      // download. The cap can skip paint, never the map or first renders.
+      decodingGround(active) { paintDeadline = active ? performance.now() + 1500 : 0; },
       after(f) { if (finished) f(); else after.push(f); },
       frame(ms) {
         if (finished || failed || document.hidden || !('city' in times) || !('roads' in times) || !('friendly' in times)) return;
+        if (performance.now() < paintDeadline) { smooth = frames = 0; return; }
         // Prefer four stable frames, but don't strand a slow GPU forever.
         // Even the fallback requires twelve real renders after setup.
         smooth = ms < 70 ? smooth + 1 : 0;
@@ -88,12 +97,12 @@
     // (2026-11-16: a stale pre-simplification city.json put the Beach camera on the ground).
     const r = await fetch(DATA_DIR + name, { cache: 'no-cache' });
     if (!r.ok) throw new Error(name + ' (' + r.status + ')');
-    return as === 'json' ? r.json() : as === 'url' ? URL.createObjectURL(await r.blob()) : r.arrayBuffer();
+    return as === 'json' ? r.json() : as === 'blob' ? r.blob() : r.arrayBuffer();
   }
   const [demJ, SKETCH, PHOTO] = await Promise.all([
     load('dem.json', 'json').catch(e => { BOOT.error('terrain', e); throw e; }),
     load('ops.json', 'json').catch(e => { BOOT.error('friendly', e); throw e; }),
-    load('photo.jpg', 'url').catch(e => { BOOT.error('imagery', e); throw e; })
+    load('photo.jpg', 'blob').catch(e => { BOOT.error('imagery', e); throw e; })
   ]);
   // Friendly positions ride with the scenario (Lee, 2026-11-15): the working scenario's list when it has one, else
   // data/ops.json. Each: { name, note, e, n, h, kind, look } — kind 'camera' is a fixed pan/zoom camera instead of an
@@ -374,9 +383,10 @@ void main(){
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   const reliefMat = new THREE.MeshLambertMaterial({ vertexColors: true });
   let tex;
-  try { tex = await new THREE.TextureLoader().loadAsync(PHOTO); }
+  const photoURL = URL.createObjectURL(PHOTO);
+  try { tex = await new THREE.TextureLoader().loadAsync(photoURL); }
   catch (e) { return BOOT.error('imagery', e); }
-  finally { URL.revokeObjectURL(PHOTO); }
+  finally { URL.revokeObjectURL(photoURL); }
   BOOT.done('imagery');
   tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); tex.encoding = THREE.sRGBEncoding;
   const photoMat = new THREE.MeshLambertMaterial({ map: tex, vertexColors: true });
@@ -1563,15 +1573,22 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       }
     }
     let groundTex = null, trimTimer;
-    async function loadBake(name, w, h) {
+    async function loadBake(name, w, h, deferDecode = false) {
       let url;
       try {
-        url = await load(name, 'url');
+        const bytes = await load(name, 'blob');
+        // Keep only compressed bytes during the city build. The full-size
+        // WebP expands to 53 MiB and isn't needed to colour the trees.
+        if (deferDecode) { await BOOT.mapReady; BOOT.decodingGround(true); }
+        url = URL.createObjectURL(bytes);
         const img = new Image(); img.src = url; await img.decode();
         if (img.width !== w || img.height !== h) throw new Error('Unexpected dimensions');
         return img;
       } catch (e) { console.warn('Optional ' + name + ' unavailable:', e.message); return null; }
-      finally { if (url) URL.revokeObjectURL(url); }
+      finally {
+        if (url) URL.revokeObjectURL(url);
+        if (deferDecode) BOOT.decodingGround(false);
+      }
     }
     // Each full-size texture can occupy ~71 MiB with mipmaps. Keep the
     // source images for re-upload but don't pin both GPU copies on phones.
@@ -1678,15 +1695,16 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
     function buildTrees(T) {
       // Lumpy crowns (4 shapes, darker underneath) on trunks, coloured from the photo under each tree;
       // tall narrow trees (palms, mostly) get a thin leaning trunk and a star of drooping fronds.
-      const pc = document.createElement('canvas'); pc.width = 2048; pc.height = 1706;
-      const pg = pc.getContext('2d'); pg.drawImage(tex.image, 0, 0, pc.width, pc.height);
-      const PX = pg.getImageData(0, 0, pc.width, pc.height).data;
+      const pw = 2048, ph = 1706, pc = document.createElement('canvas'); pc.width = pw; pc.height = ph;
+      const pg = pc.getContext('2d'); pg.drawImage(tex.image, 0, 0, pw, ph);
+      const PX = pg.getImageData(0, 0, pw, ph).data;
+      pc.width = pc.height = 0; // release the ~13 MiB backing store; PX is an independent copy
       const WP = (NX - 1) * CELL, HP = (NY - 1) * CELL;
       function photoAt(x, z) {                // average 2 x 2 photo pixels (~6 m) under a point, sRGB 0-255
-        const c = Math.floor((x + WP / 2) / WP * pc.width), r = Math.floor((z + HP / 2) / HP * pc.height);
+        const c = Math.floor((x + WP / 2) / WP * pw), r = Math.floor((z + HP / 2) / HP * ph);
         let R = 0, G = 0, B = 0, k = 0;
         for (let dr = 0; dr < 2; dr++) for (let dc = 0; dc < 2; dc++) {
-          const cc = Math.min(pc.width - 1, Math.max(0, c + dc)), rr = Math.min(pc.height - 1, Math.max(0, r + dr)), o = (rr * pc.width + cc) * 4;
+          const cc = Math.min(pw - 1, Math.max(0, c + dc)), rr = Math.min(ph - 1, Math.max(0, r + dr)), o = (rr * pw + cc) * 4;
           R += PX[o]; G += PX[o + 1]; B += PX[o + 2]; k++;
         }
         return [R / k, G / k, B / k];
@@ -1817,7 +1835,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       st.groundMs = [0, 0];
       const city = load('city.json', 'json');
       const mask = loadBake('urban.png', 1024, 853);
-      const surface = loadBake('ground.webp', tex.image.width, tex.image.height);
+      const surface = loadBake('ground.webp', tex.image.width, tex.image.height, true);
       const d = await city;
       if (!Array.isArray(d.b) || !d.b.length || !Array.isArray(d.t) || d.t.length % 4) throw new Error('Invalid city data');
       mask.then(installMask).catch(e => console.warn('Mask unavailable', e));
@@ -4018,8 +4036,9 @@ void main(){
     }
     // models load on first use (perf/memory, 2026-11-03): a type's file is fetched when a group first contains it
     const asked = new Set();
-    function needModel(t) {
+    async function needModel(t) {
       if (asked.has(t) || !MODELS[t] || !THREE.GLTFLoader) return; asked.add(t);
+      await BOOT.mapReady;
       new THREE.GLTFLoader().load(MODELS[t].url, gl => {
         if (VT[t].foot) { gl.scene.traverse(o => { if (o.isMesh) foot.setModel(o.geometry); }); return; }
         tmpl[t] = gl.scene;
@@ -5385,6 +5404,7 @@ void main(){
       if (!THREE.GLTFLoader) return;
       await loadBoat();
       if (LITE) return;                          // lite: cars use untextured silhouettes (30 textured models cost too much memory on a phone)
+      await BOOT.mapReady;
       // one at a time, in the background: 30 small files; cars use silhouettes until their model arrives
       const loader = new THREE.GLTFLoader();
       for (let mi = 0; mi < specs.length; mi++) {
