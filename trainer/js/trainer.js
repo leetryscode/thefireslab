@@ -68,6 +68,7 @@
       after(f) { if (finished) f(); else after.push(f); },
       frame(ms) {
         if (finished || failed || document.hidden || !('city' in times) || !('roads' in times) || !('friendly' in times)) return;
+        if (renderer.getContext().isContextLost()) return fail('Graphics were interrupted during startup. Retry loading.', 'warm');
         if (performance.now() < paintDeadline) { smooth = frames = 0; return; }
         // Prefer four stable frames, but don't strand a slow GPU forever.
         // Even the fallback requires twelve real renders after setup.
@@ -110,6 +111,9 @@
   const OPS_KEY = 'fist-trainer-ops-v1';
   const STORE = { opfor: 'fist-trainer-opfor-v2', units: 'fist-trainer-units-v1', lps: 'fist-trainer-lps-v1', name: 'fist-trainer-scenario-name-v1' };
   const validOps = a => Array.isArray(a) && a.every(o => o && typeof o.name === 'string' && isFinite(o.e) && isFinite(o.n));
+  const validLP = l => l && typeof l.fam === 'string' && Number.isFinite(l.e) && Number.isFinite(l.n)
+    && (l.name == null || typeof l.name === 'string');
+  const validLPs = a => Array.isArray(a) && a.every(validLP);
   let setOps = () => {};                // replaced once the OP list and viewshed menu exist
   // A browser with nothing saved yet starts on Amphibious Assault, 10 Nov. A saved scenario stays: it lives in
   // localStorage and is restored on later visits. Joining never writes localStorage.
@@ -122,7 +126,7 @@
     if (!joining && !saved) {
       try {
         const s = await load(DEFAULT_SCENARIO, 'json');
-        if (s && s.format === 'fist-scenario' && s.opfor && Array.isArray(s.opfor.groups) && Array.isArray(s.units) && Array.isArray(s.lps)) {
+        if (s && s.format === 'fist-scenario' && s.opfor && Array.isArray(s.opfor.groups) && Array.isArray(s.units) && validLPs(s.lps)) {
           localStorage.setItem(STORE.opfor, JSON.stringify(s.opfor));
           localStorage.setItem(STORE.units, JSON.stringify(s.units));
           localStorage.setItem(STORE.lps, JSON.stringify(s.lps));
@@ -5766,12 +5770,18 @@ void main(){
     function saveLPs() { if (lpsReady && !NOSAVE) try { localStorage.setItem(STORE.lps, JSON.stringify(lpList())); } catch (e) {} }
     // Default set (Lee's KML v1.2 converted): { lps: [{ fam, name, e, n }] } (an old rounds field is ignored)
     let savedLPs = null; try { savedLPs = JSON.parse(localStorage.getItem(STORE.lps)); } catch (e) {}
+    // Don't strand a previously saved exercise in a reload loop because of
+    // one corrupt entry. Leave the stored copy alone until the user edits it.
+    if (Array.isArray(savedLPs) && !validLPs(savedLPs)) {
+      console.warn('Ignoring malformed saved launch points.');
+      savedLPs = savedLPs.filter(validLP);
+    }
     // a room's student starts with none: it gets the host's
     // Even a saved list must wait until the controls below are initialized.
     const initialLPs = NET.client ? Promise.resolve({ lps: [] }) :
       Array.isArray(savedLPs) ? Promise.resolve({ lps: savedLPs }) : load('uas.json', 'json');
     initialLPs.then(j => {
-      if (!Array.isArray(j.lps)) throw new Error('Invalid launch point list');
+      if (!validLPs(j.lps)) throw new Error('Invalid launch point list');
       for (const l of j.lps) if (FAMS[l.fam]) { const p = toLocal(l.e, l.n); addLP(l.fam, p.x, p.z, l.name); }
     }).then(() => { lpsReady = true; BOOT.done('friendly'); }).catch(e => BOOT.error('friendly', e));
 
@@ -6935,7 +6945,7 @@ void main(){
 
     function isValid(s) {
       const VT = OPFOR.debug.VT;
-      return !!s && s.format === 'fist-scenario' && s.version === 1 && Array.isArray(s.units) && Array.isArray(s.lps) && !!s.opfor && Array.isArray(s.opfor.groups) &&
+      return !!s && s.format === 'fist-scenario' && s.version === 1 && Array.isArray(s.units) && validLPs(s.lps) && !!s.opfor && Array.isArray(s.opfor.groups) &&
         (s.ops === undefined || validOps(s.ops)) &&
         s.opfor.groups.every(g => Array.isArray(g.route) && Array.isArray(g.units) && g.units.every(u => VT[u.type]));
     }
@@ -7852,9 +7862,13 @@ void main(){
     syncBtn();
     if (!NET.host && !win.hidden) __wins.show('w-session', false);   // a panel left open last time, with no session now
 
-    // the welcome screen (WELCOME, near the top) shows before the terrain loads; what was chosen meanwhile runs now
-    WELCOME.ready(a => { if (a === 'host') hostSession(newCode()); else openRoom(); });
-    if (NET.room && NET.cs) openRoom();         // ?room=CODE (instructor) or ?join=CODE&cs=… (student) in the address
+    // Don't advertise an instructor map that may still fail to load. Student
+    // links and callsign submissions connect as before.
+    WELCOME.ready(a => { if (a === 'host') BOOT.after(() => hostSession(newCode())); else openRoom(); });
+    if (NET.room && NET.cs) {
+      if (NET.host) BOOT.after(openRoom);
+      else openRoom();
+    }
     return { hostSession, endSession, newCode };
   })();
   window.__session = SESSION;
