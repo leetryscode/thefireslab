@@ -14,6 +14,7 @@ from collections import Counter
 import numpy as np
 import osmium
 from PIL import Image, ImageDraw, ImageFilter
+from PIL.ImageChops import lighter
 from pyproj import Transformer
 from scipy.ndimage import distance_transform_edt
 
@@ -50,8 +51,10 @@ def kind(t):
         return "lot"
     if leisure == "pitch" and t.get("sport") in ("basketball", "tennis", "volleyball"):
         return "court"
-    if leisure in ("park", "pitch", "track", "golf_course", "garden", "sports_centre", "recreation_ground") or \
-            land in ("grass", "meadow", "recreation_ground", "cemetery") or natural == "grassland":
+    if leisure in ("pitch", "track"):
+        return "field"
+    if (leisure in ("park", "golf_course", "garden", "sports_centre", "recreation_ground")
+            or land in ("grass", "meadow", "recreation_ground", "cemetery") or natural == "grassland"):
         return "park"
     if t.get("amenity") in ("school", "college", "university", "kindergarten"):
         return "school"
@@ -67,7 +70,8 @@ class Land(osmium.SimpleHandler):
         self.features = []
 
     def way(self, w):
-        k = kind(w.tags)
+        # The McKinley tennis surround is mapped as a fence, not a pitch.
+        k = "court" if w.id == 607633024 else kind(w.tags)
         if not k or len(w.nodes) < 2 or not all(n.location.valid() for n in w.nodes):
             return
         if k not in ("drive", "walk", "trail") and (not w.is_closed() or len(w.nodes) < 4):
@@ -75,6 +79,9 @@ class Land(osmium.SimpleHandler):
         xy = [UTM.transform(n.lon, n.lat) for n in w.nodes]
         x, y = zip(*xy)
         if max(x) < 615000 or min(x) > 627000 or max(y) < 2350000 or min(y) > 2360000:
+            return
+        # Large mountain reserves are not lawns.
+        if k == "park" and (max(x)-min(x)) * (max(y)-min(y)) > 2_000_000:
             return
         self.features.append((k, [local((a-621000)*10, (2355000-b)*10) for a, b in xy]))
 
@@ -148,7 +155,6 @@ def circulation():
 
 
 def bake(features):
-    from PIL.ImageChops import lighter
     city = json.loads((DATA / "city.json").read_bytes())
     roof, apron, homes = buildings(city)
     streets, bays = circulation()
@@ -166,6 +172,14 @@ def bake(features):
     cover = np.maximum.reduce([extent, np.asarray(district), np.asarray(residential),
                                np.asarray(lots), np.asarray(roof), np.asarray(apron)])
     cover = np.maximum(cover, np.asarray(streets.filter(ImageFilter.GaussianBlur(2))))
+    green = mask(features, "park", "school")
+    field = mask(features, "field")
+    court = mask(features, "court")
+    walks = lighter(mask(features, "walk", stroke=3), mask(features, "school", stroke=5))
+    trails = mask(features, "trail", stroke=2)
+    # Paths through the forest shouldn't replace the surrounding canopy
+    # with concrete. Include paths only where the ground itself is redrawn.
+    cover = np.maximum.reduce([cover, np.asarray(green), np.asarray(field), np.asarray(court)])
     rng = np.random.default_rng(121)
 
     def noise(scale):
@@ -186,9 +200,16 @@ def bake(features):
     paint((99, 127, 87), Image.fromarray(lawns), (59, 35, 15))
     paint((158, 154, 144), district)
     paint((143, 144, 141), mask(features, "industrial"))
-    paint((172, 168, 156), lighter(streets, apron))
+    paint((99, 133, 86), green, (62, 31, 18))
+    paint((105, 138, 91), field, (43, 19, 10))
+    paint((169, 143, 109), trails)
+    paint((182, 177, 163), lighter(lighter(streets, apron), walks))
     paint((135, 135, 129), drive)
     paint((108, 111, 112), lots)
+    paint((82, 123, 112), court)
+    # A little pre-emphasis on transitions helps the 2.93 m map hold narrow
+    # paths under bilinear filtering without sharpening the aerial photo.
+    rgb = rgb.filter(ImageFilter.UnsharpMask(radius=1.2, percent=55, threshold=7))
     cover = np.minimum(cover, dry_land(mask(features, "reserve")))
     # Quantise the feather only. Zero alpha leaves the original pixels intact.
     alpha = np.uint8(np.rint(cover / 17.) * 17)
@@ -204,6 +225,6 @@ if __name__ == "__main__":
     land.apply_file(sys.argv[1], locations=True)
     counts = Counter(k for k, _ in land.features)
     print(counts)
-    if counts["lot"] < 100 or counts["school"] < 5:
+    if counts["lot"] < 100 or counts["school"] < 5 or counts["park"] < 100:
         raise ValueError("Expected Honolulu land-use data")
     bake(land.features)
