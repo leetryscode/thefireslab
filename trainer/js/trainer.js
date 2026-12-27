@@ -1,4 +1,4 @@
-/* Kill Chain Simulator (renamed from FiST Trainer 2026-11-13; storage keys and the scenario format keep "fist") — instructor view: terrain, OPs and viewshed, fires, OPFOR editor, banner and panels.
+/* Kill Chain Sandbox (formerly FiST Trainer; storage keys and the scenario format keep "fist") — instructor view: terrain, OPs and viewshed, fires, OPFOR editor, banner and panels.
    The Fires Lab, Catherine Lake Creations LLC. Data comes from data/ through load(). */
 (async function () {
   // ---- BOOT screen (Lee, 2026-11-15): covers the page until it is ready to use. Before, the scene showed as soon as the
@@ -201,7 +201,7 @@
   })();
   function NET_CODE(s) { return (s || '').toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 16) || null; }
   function NET_CS(s) { return (s || '').trim().toUpperCase().replace(/\s+/g, ' ').slice(0, 20); }
-  // ---- welcome screen (2026-11-13). A plain /trainer/ opens it: Start Simulation (solo, as before), Host Live Session (solo
+  // ---- welcome screen (2026-11-13). A plain /trainer/ opens it: Start Sandbox (solo, as before), Host Live Session (solo
   //      plus a session code: SESSION.hostSession near the end) or Join Live Session (code + callsign, then the page reloads as
   //      ?join=CODE&cs=CALLSIGN). A student link ?join=CODE without &cs asks only for the callsign. It shows at once, before
   //      the terrain loads; a choice that needs the trainer (host, join) waits in `act` until SESSION calls ready().
@@ -7720,7 +7720,7 @@ void main(){
     return { send, stop };
   }
 
-  // ---- welcome screen and live sessions (2026-11-13). A plain /trainer/ opens the welcome screen: Start Simulation (solo,
+  // ---- welcome screen and live sessions (2026-11-13). A plain /trainer/ opens the welcome screen: Start Sandbox (solo,
   //      as before), Host Live Session (solo plus a session code: hostSession) or Join Live Session (code + callsign, then
   //      the page reloads as ?join=CODE&cs=CALLSIGN). A student link ?join=CODE without &cs asks only for the callsign.
   //      An instructor can also host later from the topbar's Host Live Session button. The Live Session panel (w-session)

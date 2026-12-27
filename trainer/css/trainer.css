@@ -1,4 +1,4 @@
-/* Kill Chain Simulator (was FiST Trainer) — styles. The Fires Lab, Catherine Lake Creations LLC. */
+/* Kill Chain Sandbox (was FiST Trainer) — styles. The Fires Lab, Catherine Lake Creations LLC. */
 /* Fonts: the course's bundled files (site), or fonts/ beside the page (artifact preview). */
 @font-face {
   font-family: 'Barlow Condensed'; font-style: normal; font-weight: 500; font-display: swap;
@@ -494,7 +494,7 @@ a.tb-name:hover { color: var(--brass); }
 #room-who li.empty { font: 400 13px var(--font-body); letter-spacing: 0; text-transform: none; color: var(--dim); white-space: normal; }
 .ug.ctl { flex-basis: 100%; }
 
-/* ---- Welcome screen and live sessions (2026-11-13). Start Simulation is the big default; Host / Join beside it. */
+/* ---- Welcome screen and live sessions. Start Sandbox is the big default; Host / Join beside it. */
 #welcome { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px;
   background: rgba(6, 8, 5, 0.72); backdrop-filter: blur(4px); overflow-y: auto; }
 #welcome[hidden] { display: none; }

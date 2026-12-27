@@ -34,8 +34,8 @@ window.D3A_LANG_ZH = {
     zh: "指揮官目標 → 火力 → 任務成功"
   },
   "index.013": {
-    en: "Fires Coordination Simulator",
-    zh: "火力協調模擬器"
+    en: "Kill Chain Sandbox",
+    zh: "殺傷鏈沙盒"
   },
   "index.016": {
     en: "Multiplayer sensor-to-shooter training",
@@ -46,8 +46,8 @@ window.D3A_LANG_ZH = {
     zh: "專為指揮所火力小組、前進觀測官及攻擊型無人機目標選定小組設計。從觀測所或無人機觀測由教官操控的移動敵軍，再以砲兵與攻擊型無人機接戰。"
   },
   "index.022": {
-    en: "Launch the simulator",
-    zh: "啟動模擬器"
+    en: "Open the sandbox",
+    zh: "開啟沙盒"
   },
   "index.018": {
     en: "UAS reconnaissance",
