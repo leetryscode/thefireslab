@@ -1522,7 +1522,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
         }
       }
     }
-    let groundTex = null;
+    let groundTex = null, trimTimer;
     async function loadBake(name, w, h) {
       let url;
       try {
@@ -1533,12 +1533,22 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       } catch (e) { console.warn('Optional ' + name + ' unavailable:', e.message); return null; }
       finally { if (url) URL.revokeObjectURL(url); }
     }
+    // Each full-size texture can occupy ~71 MiB with mipmaps. Keep the
+    // source images for re-upload but don't pin both GPU copies on phones.
+    function trimGround() {
+      if (photoMat.map !== tex && roofStyle === 'plain') tex.dispose();
+      if (groundTex && photoMat.map !== groundTex) groundTex.dispose();
+    }
     function selectGround() {
       const generated = groundTex && st.buildings && URBAN.on.value;
       photoMat.map = generated ? groundTex : tex;
       URBAN.pavement.value = generated ? 0 : 1;
       // The generated image already carries the sharp part of the cast.
       URBAN.shade.value.set(st.buildings ? (generated ? 0.19 : 0.72) : 0, st.trees ? 0.32 : 0);
+      if (LITE && groundTex) {
+        // Let rapid comparisons finish before evicting either map.
+        clearTimeout(trimTimer); trimTimer = setTimeout(trimGround, 4000);
+      }
     }
     function installMask(bake) {
       if (!bake) return;
@@ -1576,9 +1586,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       groundTex = new THREE.CanvasTexture(canvas);
       groundTex.encoding = tex.encoding; groundTex.anisotropy = tex.anisotropy;
       selectGround();
-      // Free the original GPU copy when neither ground nor roofs need it.
-      // Its image stays available for water, trees and later Photo toggles.
-      if (photoMat.map !== tex && roofStyle === 'plain') tex.dispose();
+      trimGround();
       st.groundMs[1] = Math.round(performance.now() - start);
       st.generated = true;
     }
@@ -1764,13 +1772,17 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
     }
     const metaEl = document.getElementById('city-meta');
     async function init() {
-      // Neither image gates the city, visibility grids or initial frame.
+      // Start the city first. Neither optional image gates its visibility
+      // grids; if the city fails, don't display shadows of absent buildings.
       st.groundMs = [0, 0];
-      loadBake('urban.png', 1024, 853).then(installMask).catch(e => console.warn('Mask unavailable', e));
-      loadBake('ground.webp', tex.image.width, tex.image.height).then(installGround).catch(e => console.warn('Ground paint unavailable', e));
+      const city = load('city.json', 'json');
+      const mask = loadBake('urban.png', 1024, 853);
+      const surface = loadBake('ground.webp', tex.image.width, tex.image.height);
       let d;
-      try { d = await load('city.json', 'json'); }
+      try { d = await city; }
       catch (e) { console.warn('city.json not loaded:', e.message); if (metaEl) metaEl.textContent = 'Buildings and trees: data not found.'; BOOT.done('city'); return; }
+      mask.then(installMask).catch(e => console.warn('Mask unavailable', e));
+      surface.then(installGround).catch(e => console.warn('Ground paint unavailable', e));
       const t0 = performance.now();
       [OB, OT] = await Promise.all([grid(d.ob), grid(d.ot)]);
       // A slow optional asset must not hold up the city or observer visibility.
@@ -1798,6 +1810,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
     function setRoofs(style) {
       roofStyle = style;
       for (const m of bGrp.children) if (m.userData.roofStyle) m.material = style === 'plain' ? m.userData.plain : m.userData.photo;
+      selectGround();
     }
     function set(which, on) {
       st[which] = on; (which === 'buildings' ? bGrp : tGrp).visible = on;
