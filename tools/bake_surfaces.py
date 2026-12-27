@@ -29,7 +29,7 @@ atlas = Image.new("RGB", (512, 256), "#898984")
 vertices, indices = {}, []
 
 
-def patch(poly, uv):
+def patch(poly, uv, *, size=atlas.size, remove_slivers=False):
     """uv is a local metres -> atlas pixel affine transform."""
     x, z, right, bottom = poly.bounds
     cols = np.arange(int((x + 5995) // 10), int((right + 5995) // 10) + 1)
@@ -50,9 +50,15 @@ def patch(poly, uv):
     coords = shp.get_coordinates(shp.orient_polygons(faces, exterior_cw=True)).reshape(-1, 4, 2)
     xy = coords[:, :3].reshape(-1, 2)
     pixels = xy @ np.array(uv[:4]).reshape(2, 2).T + uv[4:]
-    assert np.all(pixels >= 0) and np.all(pixels < atlas.size)
+    assert np.all(pixels >= 0) and np.all(pixels < size)
     # Signed 20 cm coordinates, normalized ushort texture coordinates.
-    packed = np.rint(np.column_stack((xy * 5, pixels * 65535 / atlas.size))).astype(int)
+    packed = np.rint(np.column_stack((xy * 5, pixels * 65535 / size))).astype(int)
+    if remove_slivers:
+        # A clipping sliver can collapse or reverse when snapped to 20 cm.
+        triangles = packed.reshape(-1, 3, 4)
+        a = triangles[:, 1, :2] - triangles[:, 0, :2]
+        b = triangles[:, 2, :2] - triangles[:, 0, :2]
+        packed = triangles[a[:, 0] * b[:, 1] < a[:, 1] * b[:, 0]].reshape(-1, 4)
     for v in map(tuple, packed):
         indices.append(vertices.setdefault(v, len(vertices)))
 
@@ -124,16 +130,16 @@ def harbour():
                 patch(world, uv)
 
 
-def save():
+def save(name="surfaces.bin", image=atlas, **options):
     assert len(vertices) < 65536
-    png = io.BytesIO()
-    atlas.save(png, format="PNG", optimize=True)
+    encoded = io.BytesIO()
+    image.save(encoded, **(options or {"format": "PNG", "optimize": True}))
     raw = (struct.pack("<II", len(vertices), len(indices))
            + b"".join(struct.pack("<hhHH", *v) for v in vertices)
-           + np.asarray(indices, dtype="<u2").tobytes() + png.getvalue())
+           + np.asarray(indices, dtype="<u2").tobytes() + encoded.getvalue())
     packed = gzip.compress(raw, mtime=0)
-    (DATA / "surfaces.bin").write_bytes(packed)
-    print(len(vertices), "vertices,", len(indices) // 3, "triangles,", len(packed), "bytes")
+    (DATA / name).write_bytes(packed)
+    print(name, len(vertices), "vertices,", len(indices) // 3, "triangles,", len(packed), "bytes")
 
 
 if __name__ == "__main__":

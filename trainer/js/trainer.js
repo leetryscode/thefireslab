@@ -185,6 +185,8 @@
   //      (enemy, enemy routes, civilians, bursts, smoke). Students see the battlefield only through an OP or a UAS feed.
   //      Elements marked class="instr-only" in index.html are hidden for students by trainer.css.
   const STUDENT = (q0 => q0.get('role') === 'student' || q0.has('join'))(new URLSearchParams(location.search));   // ?join=CODE is a student link
+  const campusMode = new URLSearchParams(location.search).get('campus');
+  const campusEnabled = campusMode === 'full' || campusMode === 'mixed';
   document.body.classList.toggle('role-student', STUDENT);
   window.__role = STUDENT ? 'student' : 'instructor';
   // ---- live session (multiplayer). ?room=CODE: an instructor hosts it (runs the whole sim); ?join=CODE&cs=CALLSIGN joins it
@@ -587,6 +589,20 @@ vec3 gradeGround(vec3 base, vec3 lit){
     }
     const near = (m, c) => Math.max(0, c.position.distanceTo(m.geometry.boundingSphere.center) - m.geometry.boundingSphere.radius);
     const key = new Array(tiles.length).fill(''), now = new Array(tiles.length).fill(1);
+    // The optional campus follows 10 m triangles. At island distances let
+    // the normal ground take over rather than forcing finer terrain LOD.
+    let campusMesh = null, campusTiles;
+    function registerCampus(mesh) {
+      mesh.geometry.computeBoundingBox();
+      const { min, max } = mesh.geometry.boundingBox;
+      campusTiles = [];
+      tiles.forEach((m, n) => {
+        const { tx, ty, x1, y1 } = m.userData.tile;
+        if (max.x >= tx * CELL - HW + CELL / 2 && min.x <= x1 * CELL - HW + CELL / 2 &&
+            max.z >= ty * CELL - HH + CELL / 2 && min.z <= y1 * CELL - HH + CELL / 2) campusTiles.push(n);
+      });
+      campusMesh = mesh;
+    }
     function fit() {                           // apply the strides in 'now', with each edge matched to its neighbour
       tiles.forEach((m, n) => {
         const s = now[n], at = (dc, dr) => { const c = n % COLS + dc, q = n + dc + dr * COLS; return c < 0 || c >= COLS || q < 0 || q >= tiles.length ? s : Math.max(s, now[q]); };
@@ -604,9 +620,10 @@ vec3 gradeGround(vec3 base, vec3 lit){
         const hi = wanted(d), lo = wanted(d / BAND);     // inside the band around a change, stay put so the level doesn't flicker
         if (now[n] < lo || now[n] > hi) now[n] = hi;
       });
+      if (campusMesh) campusMesh.visible = campusTiles.every(n => now[n] === 1);
       fit();
     }
-    return { update, debug: { now, wanted } };
+    return { update, registerCampus, debug: { now, wanted } };
   })();
   window.__ground = GROUND;
   function tileBounds() {
@@ -2034,12 +2051,22 @@ float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       window.__roadsStat = { roads: d.r.length, verts: v, tris: I.length / 3, bays };
       ROADNET = buildRoadNet(d.r);
       if (onRoadNet) onRoadNet(); BOOT.done('roads');
-      addSurfacePaint().catch(err => console.warn('Optional surface paint unavailable', err));
+      addSurfacePaint('surfaces.bin', 'surface paint', 2).then(mesh => {
+        window.__roadsStat.paintTris = mesh.geometry.index.count / 3;
+      }).catch(err => console.warn('Optional surface paint unavailable', err));
+      // Opt-in school comparison. Draw after terrain (1), before the existing
+      // track and court paint (2). No request or mesh on the normal URL.
+      if (campusEnabled) {
+        addSurfacePaint(`campus-${campusMode}.bin`, 'campus ground', 1.5, 'image/webp').then(mesh => {
+          GROUND.registerCampus(mesh);
+          window.__roadsStat.campusTris = mesh.geometry.index.count / 3;
+        }).catch(err => console.warn('Optional campus ground unavailable', err));
+      }
     })();
-    // One indexed, non-pickable layer under Hybrid. Never part of the road
+    // Indexed, non-pickable layers under Hybrid. Never part of the road
     // network, depth buffer, visibility calculations or boot dependencies.
-    async function addSurfacePaint() {
-      const bytes = await load('surfaces.bin');
+    async function addSurfacePaint(file, name, order, type = 'image/png') {
+      const bytes = await load(file);
       const raw = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
       const [n, count] = new Uint32Array(raw, 0, 2);
       const xz = new Int16Array(raw, 8, n * 4), packed = new Uint16Array(raw, 8, n * 4);
@@ -2055,7 +2082,7 @@ float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
         pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
         uv[i * 2] = packed[i * 4 + 2]; uv[i * 2 + 1] = packed[i * 4 + 3];
       }
-      const url = URL.createObjectURL(new Blob([raw.slice(8 + n * 8 + count * 2)], { type: 'image/png' }));
+      const url = URL.createObjectURL(new Blob([raw.slice(8 + n * 8 + count * 2)], { type }));
       let map;
       try { map = await new THREE.TextureLoader().loadAsync(url); } finally { URL.revokeObjectURL(url); }
       map.flipY = false; map.encoding = THREE.sRGBEncoding;
@@ -2065,8 +2092,9 @@ float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       g.setIndex(new THREE.BufferAttribute(indices.slice(), 1));
       const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map, depthWrite: false,
         polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
-      mesh.name = 'surface paint'; mesh.renderOrder = 2; mesh.raycast = () => {};
-      grp.add(mesh); window.__roadsStat.paintTris = count / 3;
+      mesh.name = name; mesh.renderOrder = order; mesh.raycast = () => {};
+      grp.add(mesh);
+      return mesh;
     }
     return { grp };
   })();
@@ -3243,6 +3271,13 @@ void main(){
     return { tick, linkUAS(api) { UL = api; }, lpsChanged: drawUnits, onImpact: f => impactFns.push(f), onExaggeration() { for (const u of units) placeSprite(u); }, blast(e, n, size, y, kind) { burst({ e, n, y, t: simT }, { t: { burst: size }, kind }); }, netShot, log, setUnits, debug: { QF, quicks, quickFire, tick, unitList, units, get speed() { return speed; }, set speed(v) { speed = Math.max(0, +v || 0); }, missions, fx, parseGrid, toGrid, addUnit, TYPES, BAL, maskRound, syncAngle, unitGroup, arcGroup, fxGroup, get simT() { return simT; }, set simT(v) { simT = Math.max(0, +v || 0); } } };
   })();
   window.__fires = FIRES.debug; window.__view = { camera, controls, toLocal, heightAt, renderer, scene }; window.__firesHook = () => { FIRES.onExaggeration(); if (typeof OPFOR !== 'undefined') OPFOR.onExaggeration(); };
+  // Explicit comparison links only: start the instructor's free camera at
+  // the same spot in all three builds. No change to observer or feed cameras.
+  if (!STUDENT && (campusEnabled || campusMode === 'baseline') && new URLSearchParams(location.search).get('tour') === '1') {
+    document.getElementById('wl-start').addEventListener('click', () => {
+      camera.position.set(-1480, 377, -185); controls.target.set(-1615, 6, -520);
+    }, { once: true });
+  }
 
 
   // ---- OPFOR: enemy groups (convoys), drawn routes, ships that carry cargo groups.
