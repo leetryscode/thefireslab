@@ -1230,7 +1230,15 @@ vec3 gradeGround(vec3 base, vec3 lit){
         const style = mapped.get(b[3][0] + ',' + b[3][1] + ',' + b[1]) ||
           facade((x0 + x1) / 20, (z0 + z1) / 20, height, span);
         const home = style === RENDER && height < 10 && span < 27 && span > 6;
-        sq.get(key).push({ rings, base, top, rgb: b[2] & 0xffffff, style, home, footprint: P[k] });
+        const part = { rings, base, top, rgb: b[2] & 0xffffff, style, home, footprint: P[k] };
+        // Blaisdell Arena: the lidar resolves the lower arcade, upper drum
+        // and centre cap as separate parts. Reuse them, including their holes.
+        if (campusEnabled && Math.abs((x0 + x1) / 20 + 1857) < 3 && Math.abs((z0 + z1) / 20 + 667) < 3) {
+          if (span > 100 && span < 110) part.arena = 'arcade';
+          else if (span > 80 && span < 90) part.arena = 'drum';
+          else if (span > 14 && span < 18 && height > 25) part.arena = 'cap';
+        }
+        sq.get(key).push(part);
       }
       // The upper 3 bits of the positive Int16 height carry style (409.5 m available).
       // Roofs up to 40 m: the NAIP photo draped on top (lit like the ground, so they match it);
@@ -1365,6 +1373,8 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       const FAC_TALL = [[238, 233, 218], [225, 229, 226], [223, 204, 183], [206, 215, 220], [230, 218, 203]];
       const OFFICE = [[170, 192, 199], [150, 175, 186], [211, 212, 206], [185, 200, 203]];
       const bayWidths = [34, 39, 46, 54];   // decimetres, ordinary lanai blocks
+      const arenaWall = { arcade: [233, 219, 189], drum: [125, 147, 147], cap: [140, 148, 143] };
+      const arenaRoof = { arcade: [165, 160, 143], drum: [203, 201, 188], cap: [156, 156, 146] };
       const signature = { [CAPITOL]: [237, 220, 190], [BANK]: [226, 211, 182], [RAINBOW]: [248, 244, 229] };
       for (const [key, list] of sq) {
         const [kx, kz] = key.split(',').map(Number), ox = kx * 10000, oz = kz * 10000;   // mesh origin, dm
@@ -1386,7 +1396,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
           const wh = Math.imul((b.rgb ^ (yb * 31) ^ (yt * 7919) ^ (b.rings[0].length * 104729)) >>> 0, 2246822519) >>> 0;
           const lanai = b.style === LANAI, bayWidth = bayWidths[wh >>> 30];
           const FAC = b.home ? HOMES : b.style === GLASS ? OFFICE : hh > 300 ? FAC_TALL : FAC_LOW;
-          const fc = signature[b.style] || FAC[wh % FAC.length], fl = 0.92 + ((wh >> 10) & 63) / 63 * 0.16;
+          const fc = arenaWall[b.arena] || signature[b.style] || FAC[wh % FAC.length], fl = 0.92 + ((wh >> 10) & 63) / 63 * 0.16;
           const wr = (fc[0] * 0.75 + R * 0.25) * fl, wg = (fc[1] * 0.75 + G * 0.25) * fl, wb = (fc[2] * 0.75 + Bl * 0.25) * fl;
           let longest = 0, east = 1, south = 0;
           for (const r of b.rings) {
@@ -1404,7 +1414,14 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
               u += Math.round(len);
               // Fit whole bays between corners. Short returns become solid
               // piers or punched windows instead of sliced balcony grids.
-              if (lanai || b.style === RAINBOW) {
+              if (b.arena) {
+                // Use the existing colonnade and glass profiles with whole
+                // structural bays on each facet, not rows of hotel windows.
+                const lower = b.arena === 'arcade';
+                profile = b.arena === 'cap' ? 0 : (lower ? CAPITOL : BANK) * 4096 + hh;
+                const bay = lower ? 64 : 35;
+                u0 = 0; u1 = bay * Math.max(1, Math.round(len / (lower ? 52 : 30)));
+              } else if (lanai || b.style === RAINBOW) {
                 const end = b.style === RAINBOW ? Math.abs(dz) > Math.abs(dx)
                   : len < Math.min(210, Math.max(b.footprint.x1 - b.footprint.x0, b.footprint.z1 - b.footprint.z0) * 0.46);
                 if (end || len < 32) {
@@ -1456,7 +1473,14 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
             const dx = (p.x - cx) / 10, dz = (p.y - cz) / 10;
             A.uv[A.v * 2] = finish * 4096 + dx * east + dz * south;
             A.uv[A.v * 2 + 1] = dz * east - dx * south;
-            A.col.set(rc, A.v * 3); A.v++;
+            if (b.arena) {
+              // Bake a soft directional roll across the annular roof using
+              // its existing inner and outer vertices. Preserve Photo UVs.
+              const roll = b.arena === 'drum'
+                ? 1.06 - Math.hypot(dx, dz) * 0.002 - (dx * .86 + dz * .51) * 0.0024 : 1;
+              A.col.set(arenaRoof[b.arena].map(v => lin(v * roll)), A.v * 3);
+            } else A.col.set(rc, A.v * 3);
+            A.v++;
           }
           for (const t of tris) { A.ind.set([s0 + t[0], s0 + t[2], s0 + t[1]], A.q); A.q += 3; }
         }
