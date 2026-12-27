@@ -1119,6 +1119,9 @@ vec3 gradeGround(vec3 base, vec3 lit){
           Math.abs(n) >= 3 && Math.abs(n) <= 500 && Math.abs(Math.hypot(a - x, b - z) - 27 * Math.abs(n)) < 2)) {
       throw new Error('Unexpected street paint format');
     }
+    if (!valid(data.landmarks, 4, r => coord(r[2]) && ['iolani', 'hale', 'royal', 'convention'].includes(r[3]))) {
+      data.landmarks = []; // older exports still have usable crossings and parking
+    }
     return data;
   }).catch(e => { console.warn('Using unmarked streets:', e.message); return null; });
   const paintWithinBudget = () => Promise.race([streetPaint, new Promise(resolve => setTimeout(resolve, 200, null))]);
@@ -1192,6 +1195,15 @@ vec3 gradeGround(vec3 base, vec3 lit){
     }
     function buildBuildings(B, paint) {
       const mapped = new Map((paint?.facades || []).map(([x, z, h, type]) => [x + ',' + z + ',' + h, type === 'deck' ? GARAGE : SHED]));
+      // Fit existing facade and roof profiles to named lidar parts at load
+      // time. Bay spacing and apparent floor heights affect only wall UVs.
+      const schemes = {
+        iolani: { wall: [244, 222, 186], roof: [94, 103, 105], style: LANAI, spacing: 43, storey: 61, finish: 3 },
+        hale: { wall: [239, 211, 171], roof: [153, 97, 73], style: RENDER, spacing: 39, storey: 47, finish: 3 },
+        royal: { wall: [252, 179, 173], roof: [173, 117, 103], style: RENDER, spacing: 32, storey: 36, finish: 3 },
+        convention: { wall: [178, 203, 201], roof: [189, 201, 196], style: BANK, spacing: 49, storey: 58, finish: 2 },
+      };
+      const named = new Map((paint?.landmarks || []).map(([x, z, h, name]) => [x + ',' + z + ',' + h, schemes[name]]));
       // bucket parts by 1 km square (of the first vertex) -> one mesh each
       const sq = new Map();
       for (const b of B) {
@@ -1214,10 +1226,12 @@ vec3 gradeGround(vec3 base, vec3 lit){
             const key = bx + ',' + bz; if (!idx.has(key)) idx.set(key, []); idx.get(key).push(k);
           }
         const span = Math.max(x1 - x0, z1 - z0) / 10, height = (b[1] - b[0]) / 10;
-        const style = mapped.get(b[3][0] + ',' + b[3][1] + ',' + b[1]) ||
-          facade((x0 + x1) / 20, (z0 + z1) / 20, height, span);
-        const home = style === RENDER && height < 10 && span < 27 && span > 6;
+        const anchor = b[3][0] + ',' + b[3][1] + ',' + b[1];
+        const scheme = named.get(anchor);
+        const style = scheme ? scheme.style : mapped.get(anchor) || facade((x0 + x1) / 20, (z0 + z1) / 20, height, span);
+        const home = !scheme && style === RENDER && height < 10 && span < 27 && span > 6;
         const part = { rings, base, top, rgb: b[2] & 0xffffff, style, home, footprint: P[k] };
+        if (scheme) part.scheme = scheme;
         // Blaisdell Arena: the lidar resolves the lower arcade, upper drum
         // and centre cap as separate parts. Reuse them, including their holes.
         if (Math.abs((x0 + x1) / 20 + 1857) < 3 && Math.abs((z0 + z1) / 20 + 667) < 3) {
@@ -1383,8 +1397,11 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
           const wh = Math.imul((b.rgb ^ (yb * 31) ^ (yt * 7919) ^ (b.rings[0].length * 104729)) >>> 0, 2246822519) >>> 0;
           const lanai = b.style === LANAI, bayWidth = bayWidths[wh >>> 30];
           const FAC = b.home ? HOMES : b.style === GLASS ? OFFICE : hh > 300 ? FAC_TALL : FAC_LOW;
-          const fc = arenaWall[b.arena] || signature[b.style] || FAC[wh % FAC.length], fl = 0.92 + ((wh >> 10) & 63) / 63 * 0.16;
-          const wr = (fc[0] * 0.75 + R * 0.25) * fl, wg = (fc[1] * 0.75 + G * 0.25) * fl, wb = (fc[2] * 0.75 + Bl * 0.25) * fl;
+          const scheme = b.scheme;
+          const fc = scheme?.wall || arenaWall[b.arena] || signature[b.style] || FAC[wh % FAC.length];
+          const fl = 0.92 + ((wh >> 10) & 63) / 63 * 0.16, tint = scheme ? 0.08 : 0.25;
+          const wr = (fc[0] * (1-tint) + R * tint) * fl, wg = (fc[1] * (1-tint) + G * tint) * fl, wb = (fc[2] * (1-tint) + Bl * tint) * fl;
+          const facadeH = scheme ? 13 + Math.round(Math.max(1, Math.round(hh / scheme.storey)) * (b.style === BANK ? 38.5 : 31.5)) : hh;
           let longest = 0, east = 1, south = 0;
           for (const r of b.rings) {
             const n = r.length / 2; let u = 0;
@@ -1401,7 +1418,11 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
               u += Math.round(len);
               // Fit whole bays between corners. Short returns become solid
               // piers or punched windows instead of sliced balcony grids.
-              if (b.arena) {
+              if (scheme) {
+                const bay = lanai ? 42 : b.style === BANK ? 35 : 29;
+                profile = len < 20 ? 0 : b.style * 4096 + facadeH;
+                u0 = 0; u1 = bay * Math.max(1, Math.round(len / scheme.spacing));
+              } else if (b.arena) {
                 // Use the existing colonnade and glass profiles with whole
                 // structural bays on each facet, not rows of hotel windows.
                 const lower = b.arena === 'arcade';
@@ -1418,7 +1439,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
                   u0 = 0; u1 = 42 * Math.max(1, Math.round(len / (lanai ? bayWidth : 42)));
                 }
               }
-              for (const [x, y, z, uu, hy] of [[ax, yb, az, u0, 0], [bx, yb, bz, u1, 0], [bx, yt, bz, u1, hh], [ax, yt, az, u0, hh]]) {
+              for (const [x, y, z, uu, hy] of [[ax, yb, az, u0, 0], [bx, yb, bz, u1, 0], [bx, yt, bz, u1, facadeH], [ax, yt, az, u0, facadeH]]) {
                 pos[v * 3] = x; pos[v * 3 + 1] = y; pos[v * 3 + 2] = z; colr.set(c, v * 3);
                 fac[v * 3] = uu; fac[v * 3 + 1] = hy; fac[v * 3 + 2] = profile; v++;
               }
@@ -1439,12 +1460,13 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
             const v = ((c * 0.65 + gr * 0.35) * 1.12 + 10) * vb;
             return Math.max(0, Math.min(232, v > 178 ? 178 + (v - 178) * 0.46 : v));
           };
-          const rc = b.style === GARAGE ? [49, 49, 46] : [lin(tone(R + warm * 14)), lin(tone(G)), lin(tone(Bl - warm * 14))];
+          const rc = scheme ? scheme.roof.map(v => lin(v * (.76 + vb * .24))) :
+            b.style === GARAGE ? [49, 49, 46] : [lin(tone(R + warm * 14)), lin(tone(G)), lin(tone(Bl - warm * 14))];
           const box = b.footprint;
           const cx = box ? (box.x0 + box.x1) / 2 : ox, cz = box ? (box.z0 + box.z1) / 2 : oz;
           // Each 4096 m UV band is one roof finish. Keep equipment away from edges,
           // holes, low roofs and special landmarks. Bridge decks have no footprint.
-          let finish = b.style === GARAGE ? 1 : b.style === SHED ? 2 : b.home ? 3 : 0;
+          let finish = scheme ? scheme.finish : b.style === GARAGE ? 1 : b.style === SHED ? 2 : b.home ? 3 : 0;
           if (!LITE && box && !finish && b.style <= GLASS && hh > 125 && b.rings.length === 1 &&
               longest > 160 && inRing(b.rings[0], cx, cz) && !(wh & 1)) {
             const clear = all.every((p, i) => {
@@ -3246,11 +3268,18 @@ void main(){
     return { tick, linkUAS(api) { UL = api; }, lpsChanged: drawUnits, onImpact: f => impactFns.push(f), onExaggeration() { for (const u of units) placeSprite(u); }, blast(e, n, size, y, kind) { burst({ e, n, y, t: simT }, { t: { burst: size }, kind }); }, netShot, log, setUnits, debug: { QF, quicks, quickFire, tick, unitList, units, get speed() { return speed; }, set speed(v) { speed = Math.max(0, +v || 0); }, missions, fx, parseGrid, toGrid, addUnit, TYPES, BAL, maskRound, syncAngle, unitGroup, arcGroup, fxGroup, get simT() { return simT; }, set simT(v) { simT = Math.max(0, +v || 0); } } };
   })();
   window.__fires = FIRES.debug; window.__view = { camera, controls, toLocal, heightAt, renderer, scene }; window.__firesHook = () => { FIRES.onExaggeration(); if (typeof OPFOR !== 'undefined') OPFOR.onExaggeration(); };
-  // Explicit comparison links only: start the instructor's free camera at
-  // the same spot in all three builds. No change to observer or feed cameras.
-  if (!STUDENT && new URLSearchParams(location.search).get('tour') === '1') {
-    document.getElementById('wl-start').addEventListener('click', () => {
-      camera.position.set(-1480, 377, -185); controls.target.set(-1615, 6, -520);
+  // Optional instructor free-camera bookmarks. Never move an observer or feed.
+  if (!STUDENT) {
+    const tour = new URLSearchParams(location.search).get('tour');
+    const view = new Map([
+      ['1', [-1480, 377, -185, -1615, 6, -520]],
+      ['civic', [-2655, 405, -1000, -2580, 5, -1620]],
+      ['royal', [470, 105, 1914, 470, 15, 1720]],
+      ['convention', [-154, 161, 534, -294, 25, 318]],
+      ['park', [-1010, 300, 1001, -1570, 4, 355]],
+    ]).get(tour);
+    if (view) document.getElementById('wl-start').addEventListener('click', () => {
+      camera.position.set(view[0], view[1], view[2]); controls.target.set(view[3], view[4], view[5]);
     }, { once: true });
   }
 
