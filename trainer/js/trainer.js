@@ -524,9 +524,11 @@ vec3 gradeGround(vec3 base, vec3 lit){
       '#ifdef USE_COLOR\n  diffuseColor.rgb = mix(vColor, diffuseColor.rgb, texture2D(fadeMap, vUv).r);\n#endif\n' +
       `  {
         vec3 urban = texture2D(urbanMap, vUv).rgb * urbanOn;
-        float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-        vec3 pavement = mix(vec3(0.265, 0.255, 0.232), vec3(lum), 0.27);
-        diffuseColor.rgb = mix(diffuseColor.rgb, pavement, urban.r * 0.86 * pavementMix);
+        if (pavementMix > 0.0) {
+          float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+          vec3 pavement = mix(vec3(0.265, 0.255, 0.232), vec3(lum), 0.27);
+          diffuseColor.rgb = mix(diffuseColor.rgb, pavement, urban.r * 0.86);
+        }
         diffuseColor.rgb *= 1.0 - vec3(1.0, 0.94, 0.83) * min(0.66, dot(urban.gb, shadeStrength));
       }`)
       .replace('gl_FragColor = vec4( outgoingLight, diffuseColor.a );', 'outgoingLight = gradeGround(diffuseColor.rgb, outgoingLight);\n  { vec4 wm = texture2D(waterMap, vUv); if (wm.r > 0.004) outgoingLight = mix(outgoingLight, waterShade(outgoingLight, vWW, wm.g), wm.r); }\n  outgoingLight = hazeOver(shadeOver(outgoingLight, vWW), vWW);\n  gl_FragColor = vec4( outgoingLight, diffuseColor.a );');   // r128 has no output_fragment chunk
@@ -1513,6 +1515,8 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       const generated = groundTex && st.buildings && URBAN.on.value;
       photoMat.map = generated ? groundTex : tex;
       URBAN.pavement.value = generated ? 0 : 1;
+      // The generated image already carries the sharp part of the cast.
+      URBAN.shade.value.set(st.buildings ? (generated ? 0.19 : 0.72) : 0, st.trees ? 0.32 : 0);
     }
     function installMask(bake) {
       if (!bake) return;
@@ -1775,8 +1779,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
     }
     function set(which, on) {
       st[which] = on; (which === 'buildings' ? bGrp : tGrp).visible = on;
-      URBAN.shade.value.set(st.buildings ? 0.72 : 0, st.trees ? 0.32 : 0);
-      if (which === 'buildings') selectGround();
+      selectGround();
       blockers(); if (VS.op) runViewshed();
     }
     init();

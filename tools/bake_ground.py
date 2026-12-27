@@ -123,8 +123,8 @@ def dry_land(reserve):
 
 
 def buildings(city):
-    roof, apron, homes = (Image.new("L", BIG) for _ in range(3))
-    fill, line, house = map(ImageDraw.Draw, (roof, apron, homes))
+    roof, apron, homes, cast = (Image.new("L", BIG) for _ in range(4))
+    fill, line, house, shadow = map(ImageDraw.Draw, (roof, apron, homes, cast))
     for base, top, flags, outer, *holes in city["b"]:
         if flags & (1 << 24):
             continue  # bridge
@@ -135,11 +135,27 @@ def buildings(city):
         fill.polygon(pts, 255)
         if small:
             house.polygon(pts, 255)
+        # Project the individual walls opposite SUN_POSITION, including
+        # hole edges: a convex hull would darken open courtyards.
+        dx = round((top-base)*SX*SCALE*6/7)
+        dz = round((top-base)*SZ*SCALE*4/7)
         for i, ring in enumerate([pts, *map(points, holes)]):
             if i:
                 fill.polygon(ring, 0)
             line.line(ring+[ring[0]], 255, width=3 if small else 6, joint="curve")
-    return down(roof), down(apron), down(homes)
+            for (x, z), (a, b) in zip(ring, ring[1:]+ring[:1]):
+                shadow.polygon([(x, z), (a, b), (a+dx, b+dz), (x+dx, z+dz)], 255)
+    return down(roof), down(apron), down(homes), down(cast)
+
+
+def shade(rgb, roof, cast):
+    # These are sRGB multipliers. Leave a little of the existing broad
+    # linear-space shade for the transitions onto uncovered ground.
+    direct = np.asarray(cast.filter(ImageFilter.GaussianBlur(.55)), dtype="f")/255
+    contact = np.asarray(roof.filter(ImageFilter.GaussianBlur(1.05)), dtype="f")/255
+    strength = np.minimum(.34, direct*.19 + contact*.22)
+    return Image.merge("RGB", [Image.fromarray(np.uint8(np.asarray(c)*(1-strength*k)))
+                               for c, k in zip(rgb.split(), (1, .94, .80))])
 
 
 def circulation():
@@ -156,7 +172,7 @@ def circulation():
 
 def bake(features):
     city = json.loads((DATA / "city.json").read_bytes())
-    roof, apron, homes = buildings(city)
+    roof, apron, homes, cast = buildings(city)
     streets, bays = circulation()
     district = mask(features, "commercial", "retail", "industrial")
     lots = lighter(mask(features, "lot"), bays)
@@ -210,6 +226,7 @@ def bake(features):
     # A little pre-emphasis on transitions helps the 2.93 m map hold narrow
     # paths under bilinear filtering without sharpening the aerial photo.
     rgb = rgb.filter(ImageFilter.UnsharpMask(radius=1.2, percent=55, threshold=7))
+    rgb = shade(rgb, roof, cast)
     cover = np.minimum(cover, dry_land(mask(features, "reserve")))
     # Quantise the feather only. Zero alpha leaves the original pixels intact.
     alpha = np.uint8(np.rint(cover / 17.) * 17)

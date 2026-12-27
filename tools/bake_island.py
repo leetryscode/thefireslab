@@ -53,10 +53,16 @@ def bake():
             # Sweep the perimeter, including courtyards. The roof itself hides its footprint.
             for (x, y), (a, b) in zip(pts, pts[1:] + pts[:1]):
                 cast.polygon([(x, y), (a, b), (a + dx, b + dz), (x + dx, y + dz)], fill=255)
+    trunks = Image.new("L", SIZE)
+    roots = ImageDraw.Draw(trunks)
     for x, z, h, r in np.asarray(city["t"]).reshape(-1, 4):
         cx, cy = project(x + h * .58, z + h * .38)
         radius = max(1, round(r * SX))
         canopy.ellipse((cx - radius, cy - radius, cx + radius, cy + radius), fill=255)
+        # A softer shadow at the trunk joins the crown to the ground even
+        # on sparse LITE trees. Both terms switch off with the tree layer.
+        x0, y0 = project(x, z)
+        roots.line([(x0, y0), (cx, cy)], fill=255, width=radius+1)
 
     # Red replaces the old run-time urban coverage mask. Preserve parks, reef and canals.
     density = unit(down(footprint).filter(ImageFilter.GaussianBlur(5)))
@@ -71,10 +77,11 @@ def bake():
     urban = unit(Image.fromarray((urban * 255).astype("uint8")).filter(ImageFilter.GaussianBlur(.95)))
     urban[(blue > red + 12) & (green > red)] = 0
     # Green = contact, narrow streets and cast light. Blue = canopy, independently switchable.
+    roots_shade = unit(down(trunks.filter(ImageFilter.GaussianBlur(.9))))
     contact = unit(down(footprint).filter(ImageFilter.GaussianBlur(.85)))
     occlusion = unit(down(shadow.filter(ImageFilter.GaussianBlur(1.2))))
     shade = np.clip(.56 * occlusion + .22 * contact + .16 * density, 0, .84)
-    leaves = unit(down(trees.filter(ImageFilter.GaussianBlur(1))))
+    leaves = np.minimum(1, .95 * unit(down(trees.filter(ImageFilter.GaussianBlur(1)))) + .42 * roots_shade)
     # Quantisation keeps this cheaper to transfer than a photographic texture.
     channels = np.stack([urban, shade, leaves], axis=2)
     packed = (np.rint(channels * 31) * (255 / 31)).astype("uint8")
