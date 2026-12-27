@@ -2082,11 +2082,31 @@ float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       // track and court paint (2). No request or mesh on the normal URL.
       if (campusEnabled) {
         addSurfacePaint(`campus-${campusMode}.bin`, 'campus ground', 1.5, 'image/webp').then(mesh => {
+          mesh.material.onBeforeCompile = campusShade;
           GROUND.registerCampus(mesh);
           window.__roadsStat.campusTris = mesh.geometry.index.count / 3;
         }).catch(err => console.warn('Optional campus ground unavailable', err));
       }
     })();
+    // Alpha holds baked building transmission, not opacity. Reuse the
+    // island's canopy mask once per vertex on devices that support it.
+    function campusShade(sh) {
+      sh.uniforms.shadeStrength = URBAN.shade;
+      sh.uniforms.urbanMap = URBAN.map;
+      sh.vertexShader = 'uniform sampler2D urbanMap;\nvarying float canopy;\n' + sh.vertexShader.replace(
+        '#include <begin_vertex>', `#include <begin_vertex>
+          canopy = 0.0;
+          #ifdef VERTEX_TEXTURES
+            vec2 groundUV = 0.5 + position.xz / vec2(${(NX - 1) * CELL}.0, -${(NY - 1) * CELL}.0);
+            canopy = texture2D(urbanMap, groundUV).b;
+          #endif`);
+      sh.fragmentShader = 'uniform vec2 shadeStrength;\nvarying float canopy;\n' + sh.fragmentShader.replace(
+        '#include <map_fragment>', `#include <map_fragment>
+          float shade = dot(vec2(1.0 - diffuseColor.a, canopy), shadeStrength);
+          diffuseColor.rgb *= 1.0 - vec3(1.0, 0.94, 0.83) * min(0.66, shade);
+          diffuseColor.a = 1.0;`);
+    }
+
     // Indexed, non-pickable layers under Hybrid. Never part of the road
     // network, depth buffer, visibility calculations or boot dependencies.
     async function addSurfacePaint(file, name, order, type = 'image/png') {

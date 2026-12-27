@@ -11,7 +11,8 @@ import numpy as np
 import osmium
 from PIL import Image, ImageDraw, ImageFilter
 from pyproj import Transformer
-from shapely import LineString, Polygon, box
+from shapely import LineString, Polygon, box, union_all
+from shapely.affinity import translate
 
 from bake_surfaces import DATA, patch, save
 
@@ -74,6 +75,32 @@ def local_features():
         if AREA.intersects(line):
             roads.append((line, width / 20))
     return buildings, roads
+
+
+def cast_shade(buildings, coverage):
+    """Sweep each outline opposite the existing (-6, 7, -4) sunlight.
+
+    Store *transmission* in the otherwise unused WebP alpha. The patch is
+    opaque: the renderer can turn the building contribution off independently.
+    """
+    shadows = []
+    for footprint, h in buildings:
+        dx, dz = h * 6 / 7, h * 4 / 7
+        # Union the individual perimeter sweeps; a convex hull would fill
+        # courtyards and U-shaped building entrances even in direct light.
+        parts = [footprint, translate(footprint, dx, dz)]
+        for poly in getattr(footprint, "geoms", [footprint]):
+            for ring in [poly.exterior, *poly.interiors]:
+                for (x, z), (a, b) in zip(ring.coords, ring.coords[1:]):
+                    side = Polygon([(x, z), (a, b), (a+dx, b+dz), (x+dx, z+dz)])
+                    if side.area > .01:
+                        parts.append(side)
+        shadows.append(union_all(parts))
+    direct = coverage(shadows, 1.1)
+    contact = coverage((p for p, _ in buildings), 2.4)
+    # Quantise to limit the extra compressed payload, never transparent.
+    levels = np.rint((.56 * direct + .29 * contact) * 31)
+    return Image.fromarray((255 - 8 * levels).astype("uint8"))
 
 
 def bake(src):
@@ -158,6 +185,7 @@ def bake(src):
     trust = np.clip((green - 65) / 55, 0, 1) * (1 - hard)
     # Reject the photographed running track, tennis paint and roof ghosts.
     trust *= np.clip((green - np.maximum(red, blue) - 2) / 10, 0, 1)
+    shade = cast_shade(buildings, coverage)
     for variant in ("mixed", "full"):
         colour = turf if variant == "full" else mix(turf, photo, .66 * trust)
         colour = mix(colour, np.array([130, 131, 111]), curb)
@@ -165,6 +193,7 @@ def bake(src):
         colour = mix(colour, lot, asphalt)
         colour = mix(colour, [83, 121, 108] + grain[:, :, None], courts)
         rgb = Image.fromarray(np.clip(colour, 0, 255).astype("uint8"))
+        rgb.putalpha(shade)
         save("campus-" + variant + ".bin", rgb, format="WEBP", quality=87, method=6)
 
 
