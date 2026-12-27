@@ -512,15 +512,21 @@ vec3 gradeGround(vec3 base, vec3 lit){
   photoMat.extensions = { derivatives: true };
   // Hybrid ground: in built-up blocks the photo (leaning walls, frozen shadows, blur) fades to plain pavement and the
   // map roads are drawn on top; open ground keeps the photo. URBAN.map is a quarter-size mask made by CITY.
-  const URBAN = { map: { value: new THREE.DataTexture(new Uint8Array(4), 1, 1) }, on: { value: 1 } };
+  const URBAN = { map: { value: new THREE.DataTexture(new Uint8Array(4), 1, 1) }, on: { value: 1 },
+    shade: { value: new THREE.Vector2(0.72, 0.32) } };
   photoMat.onBeforeCompile = sh => {
     sh.uniforms.fadeMap = { value: fadeTex }; sh.uniforms.waterMap = { value: waterTex }; waterUniforms(sh);
-    sh.uniforms.urbanMap = URBAN.map; sh.uniforms.urbanOn = URBAN.on;
+    sh.uniforms.urbanMap = URBAN.map; sh.uniforms.urbanOn = URBAN.on; sh.uniforms.shadeStrength = URBAN.shade;
     sh.vertexShader = 'varying vec3 vWW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vWW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = 'uniform sampler2D fadeMap;\nuniform sampler2D waterMap;\nuniform sampler2D urbanMap;\nuniform float urbanOn;\nvarying vec3 vWW;\n' + GRADE_GLSL + WATER_GLSL + HAZE_GLSL + sh.fragmentShader.replace('void main() {', WATER_MAIN).replace('#include <color_fragment>',
+    sh.fragmentShader = 'uniform sampler2D fadeMap;\nuniform sampler2D waterMap;\nuniform sampler2D urbanMap;\nuniform float urbanOn;\nuniform vec2 shadeStrength;\nvarying vec3 vWW;\n' + GRADE_GLSL + WATER_GLSL + HAZE_GLSL + sh.fragmentShader.replace('void main() {', WATER_MAIN).replace('#include <color_fragment>',
       '#ifdef USE_COLOR\n  diffuseColor.rgb = mix(vColor, diffuseColor.rgb, texture2D(fadeMap, vUv).r);\n#endif\n' +
-      '  { float u = texture2D(urbanMap, vUv).r * urbanOn; float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));\n' +
-      '    diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.24, 0.235, 0.22), vec3(lum), 0.2), u * 0.92); }')
+      `  {
+        vec3 urban = texture2D(urbanMap, vUv).rgb * urbanOn;
+        float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+        vec3 pavement = mix(vec3(0.265, 0.255, 0.232), vec3(lum), 0.27);
+        diffuseColor.rgb = mix(diffuseColor.rgb, pavement, urban.r * 0.86);
+        diffuseColor.rgb *= 1.0 - vec3(1.0, 0.94, 0.83) * min(0.66, dot(urban.gb, shadeStrength));
+      }`)
       .replace('gl_FragColor = vec4( outgoingLight, diffuseColor.a );', 'outgoingLight = gradeGround(diffuseColor.rgb, outgoingLight);\n  { vec4 wm = texture2D(waterMap, vUv); if (wm.r > 0.004) outgoingLight = mix(outgoingLight, waterShade(outgoingLight, vWW, wm.g), wm.r); }\n  outgoingLight = hazeOver(shadeOver(outgoingLight, vWW), vWW);\n  gl_FragColor = vec4( outgoingLight, diffuseColor.a );');   // r128 has no output_fragment chunk
   };
   // Terrain in tiles (perf, 2026-11-03): the same one grid and the same shared vertex data, split into ~1.5 km tiles so
@@ -1098,6 +1104,21 @@ vec3 gradeGround(vec3 base, vec3 lit){
   pair('vs-veh', 'vs-gnd', () => { VS.tgt = 2.5; }, () => { VS.tgt = 0; });
   pair('vs-5', 'vs-10', () => { VS.range = 5000; }, () => { VS.range = 10000; });
 
+  // Optional, static paint only. Never gate either terrain or routing on this file.
+  const streetPaint = load('streets.json', 'json').then(data => {
+    const coord = n => Number.isInteger(n) && Math.abs(n) < 100000;
+    const valid = (list, size, check) => Array.isArray(list) && list.every(r =>
+      Array.isArray(r) && r.length === size && coord(r[0]) && coord(r[1]) && check(r));
+    if (!valid(data.crossings, 2, () => true) ||
+        !valid(data.facades, 4, r => coord(r[2]) && (r[3] === 'deck' || r[3] === 'shed')) ||
+        !valid(data.rows, 5, ([x, z, a, b, n]) => coord(a) && coord(b) && Number.isInteger(n) &&
+          Math.abs(n) >= 3 && Math.abs(n) <= 500 && Math.abs(Math.hypot(a - x, b - z) - 27 * Math.abs(n)) < 2)) {
+      throw new Error('Unexpected street paint format');
+    }
+    return data;
+  }).catch(e => { console.warn('Using unmarked streets:', e.message); return null; });
+  const paintWithinBudget = () => Promise.race([streetPaint, new Promise(resolve => setTimeout(resolve, 200, null))]);
+
   // ---- CITY: lidar buildings and trees (data/city.json, built by Trainer\pipeline\build_city.py, pack_city.py, then
   //      simplify_city.py, which joins each building's height bands into one block: 40% fewer triangles, 2026-11-14).
   //      Loads after the terrain is up. Buildings: one mesh per 1 km square, light baked into vertex colours.
@@ -1153,7 +1174,20 @@ vec3 gradeGround(vec3 base, vec3 lit){
       if ((area(r) < 0) === wantNeg) return r;
       const o = []; for (let i = r.length - 2; i >= 0; i -= 2) o.push(r[i], r[i + 1]); return o;
     }
-    function buildBuildings(B) {
+    // Visual families only. All positions/heights are local metres. Use the centres of the
+    // lidar parts rather than array indices so a re-export can reorder the city.
+    const RENDER = 0, LANAI = 1, GLASS = 2, SHED = 3, CAPITOL = 4, BANK = 5, RAINBOW = 6, GARAGE = 7;
+    function facade(x, z, h, span) {
+      if (Math.abs(x + 2481) < 10 && Math.abs(z + 1593) < 11 && h > 22 && h < 40) return CAPITOL;
+      if (Math.abs(x + 2921) < 18 && Math.abs(z + 1651) < 19 && h > 115) return BANK;
+      if (Math.abs(x + 488) < 31 && Math.abs(z - 1177) < 19 && h > 80) return RAINBOW;
+      if (h < 16 && span > 36 && x < -2600 && z < -400) return SHED;
+      if (h > 22 && x > -1750 && z > 400) return LANAI; // Waikiki and Ala Moana
+      if (h > 27 && x < -2140 && z < -900) return GLASS;
+      return h > 34 ? LANAI : RENDER;
+    }
+    function buildBuildings(B, paint) {
+      const mapped = new Map((paint?.facades || []).map(([x, z, h, type]) => [x + ',' + z + ',' + h, type === 'deck' ? GARAGE : SHED]));
       // bucket parts by 1 km square (of the first vertex) -> one mesh each
       const sq = new Map();
       for (const b of B) {
@@ -1169,49 +1203,152 @@ vec3 gradeGround(vec3 base, vec3 lit){
         const base = deck ? b[1] / 10 - 1.5 : Math.min(b[0] / 10, gMin) - 1, top = deck ? b[1] / 10 : Math.max(b[1] / 10, base + 2.5);
         const key = Math.floor(o[0] / 10000) + ',' + Math.floor(o[1] / 10000);
         if (!sq.has(key)) sq.set(key, []);
-        if (deck) { st.decks = (st.decks || 0) + 1; sq.get(key).push({ rings, base, top, rgb: 0x5c5c5a }); continue; }
+        if (deck) { st.decks = (st.decks || 0) + 1; sq.get(key).push({ rings, base, top, rgb: 0x5c5c5a, style: RENDER }); continue; }
         const k = P.length; P.push({ r: rings, top, x0, z0, x1, z1 });
         for (let bx = Math.floor(x0 / 10 / IDX); bx <= Math.floor(x1 / 10 / IDX); bx++)
           for (let bz = Math.floor(z0 / 10 / IDX); bz <= Math.floor(z1 / 10 / IDX); bz++) {
             const key = bx + ',' + bz; if (!idx.has(key)) idx.set(key, []); idx.get(key).push(k);
           }
-        sq.get(key).push({ rings, base, top, rgb: b[2] & 0xffffff });
+        const span = Math.max(x1 - x0, z1 - z0) / 10, height = (b[1] - b[0]) / 10;
+        const style = mapped.get(b[3][0] + ',' + b[3][1] + ',' + b[1]) ||
+          facade((x0 + x1) / 20, (z0 + z1) / 20, height, span);
+        const home = style === RENDER && height < 10 && span < 27 && span > 6;
+        sq.get(key).push({ rings, base, top, rgb: b[2] & 0xffffff, style, home, footprint: P[k] });
       }
-      // walls: flat colours with the sun baked in, plus a window pattern (floors every 3.2 m, bays every 2.8 m) that
-      // fades out with distance; roofs up to 40 m: the NAIP photo draped on top (lit like the ground, so they match it);
+      // The upper 3 bits of the positive Int16 height carry style (409.5 m available).
+      // Roofs up to 40 m: the NAIP photo draped on top (lit like the ground, so they match it);
       // taller roofs keep a flat colour because tall towers lean in the photo and their roof image is offset
       const wallMat = new THREE.MeshBasicMaterial({ vertexColors: true });
       wallMat.extensions = { derivatives: true };
       wallMat.onBeforeCompile = sh => {
-        sh.vertexShader = 'attribute vec3 fac;\nvarying vec3 vFac;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vFac = fac * 0.1;');
+        sh.vertexShader = 'attribute vec3 fac;\nvarying vec3 vFac;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vFac = vec3(fac.xy * 0.1, fac.z);');
         sh.fragmentShader = 'varying vec3 vFac;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
   {
-    vec3 f = vFac; float fl = f.y / 3.2, cx = f.x / 2.8;
-    float fw = max(fwidth(fl), fwidth(cx)), near = 1.0 - smoothstep(0.12, 0.35, fw);
-    if (f.z > 6.0 && f.y > 1.5 && f.y < f.z - 0.8) {
-      float wy = smoothstep(0.28, 0.34, fract(fl)) * (1.0 - smoothstep(0.78, 0.84, fract(fl)));
-      float wx = smoothstep(0.14, 0.22, fract(cx)) * (1.0 - smoothstep(0.78, 0.86, fract(cx)));
-      vec3 glass = diffuseColor.rgb * 0.28 + vec3(0.012, 0.024, 0.041);
-      diffuseColor.rgb = mix(diffuseColor.rgb, glass, mix(0.18, wx * wy * 0.68, near));   // far: an average tone
+    float kind = floor((vFac.z + 0.5) / 4096.0);
+    float h = (vFac.z - kind * 4096.0) * 0.1;
+    float y = vFac.y;
+    vec2 pixel = fwidth(vFac.xy);
+    vec3 wall = diffuseColor.rgb;
+    if (h > 5.5 && y > 1.2 && y < h - 0.65) {
+      bool hotel = kind == 1.0 || kind == 6.0;
+      bool tower = kind == 2.0 || kind == 5.0;
+      vec3 glass = wall * vec3(0.18, 0.28, 0.36) + vec3(0.009, 0.023, 0.039);
+      float coverage = tower ? 0.68 : hotel ? 0.48 : kind == 4.0 ? 0.56 : kind == 7.0 ? 0.43 : 0.22;
+      float detail = 1.0 - smoothstep(0.34, 1.35, max(pixel.x, pixel.y));
+      vec3 distant = mix(wall, glass, coverage);
+      diffuseColor.rgb = distant;
+      if (detail > 0.0) {
+        float bay = hotel ? 4.2 : kind == 4.0 ? 6.4 : tower ? 3.5 : 2.9;
+        float x = abs(fract(vFac.x / bay) - 0.5);
+        float t = fract((h - y) / (tower ? 3.85 : 3.15));
+        float width = clamp(pixel.x / bay, 0.025, 0.2);
+        float pane = 1.0 - smoothstep(0.42 - width, 0.42 + width, x);
+        vec3 face;
+        if (hotel) {
+          // Recessed doors, shaded soffit and a continuous pale balcony edge.
+          float slab = smoothstep(0.68, 0.82, t);
+          face = mix(wall, glass, pane) * (0.64 + 0.57 * t);
+          face = mix(face, wall * 1.18, slab);
+          ${LITE ? '' : 'face = mix(face, wall, 0.56 * (1.0 - smoothstep(0.018, 0.053, abs(t - 0.62))));'}
+        } else if (tower || kind == 4.0) {
+          // Continuous fins at the bank, deep colonnade around the Capitol courtyard.
+          float pier = kind == 4.0 ? 0.29 : kind == 5.0 ? 0.34 : 0.44;
+          float window = 1.0 - smoothstep(pier - width, pier + width, x);
+          face = mix(wall, glass * (0.72 + 0.58 * t), window);
+        } else if (kind == 7.0) {
+          // Opaque painted recesses; none of these openings change visibility.
+          float opening = 1.0 - smoothstep(0.22, 0.30, abs(t - 0.41));
+          float post = 1.0 - smoothstep(0.40, 0.47, abs(fract(vFac.x / 7.8) - 0.5));
+          face = mix(wall, wall * 0.23, opening * post);
+        } else if (kind == 3.0) {
+          float clerestory = 1.0 - smoothstep(0.54, 0.84, abs(h - y - 1.6));
+          float door = (1.0 - smoothstep(0.29, 0.34, abs(fract(vFac.x / 9.6) - 0.5))) * (1.0 - smoothstep(4.5, 4.8, y));
+          face = mix(wall * (0.92 + 0.16 * x), glass, max(pane * clerestory, door * 0.68));
+        } else if (h < 11.0) {
+          float sill = 1.0 - smoothstep(0.16, 0.23, abs(t - 0.50));
+          float trim = 1.0 - smoothstep(0.03, 0.085, abs(t - 0.27));
+          face = mix(wall * (1.0 - 0.22 * trim), glass, pane * sill);
+        } else {
+          float window = (1.0 - smoothstep(0.22, 0.32, abs(t - 0.43))) * (1.0 - smoothstep(0.27, 0.38, x));
+          face = mix(wall, glass, window * 0.83);
+        }
+        diffuseColor.rgb = mix(distant, face, detail);
+      }
     }
-    diffuseColor.rgb *= mix(0.60, 1.0, smoothstep(0.0, 6.0, f.y));                          // darker at street level
+    diffuseColor.rgb *= mix(0.61, 1.0, smoothstep(0.0, 6.0, y));
   }`);
       };
       const roofMat = new THREE.MeshLambertMaterial({ map: tex, color: new THREE.Color(1.08, 1.08, 1.06) });   // Photo roofs: a touch brighter than the ground
-      // Plain roofs: one tone per building (its photo colour, toned and varied), mottled in world space so it isn't flat
+      // Photo mode uses the original world-to-NAIP projection, freeing the existing UV
+      // buffer for plain-roof metres along/across each building's longest edge.
+      const WP = (NX - 1) * CELL, HP = (NY - 1) * CELL, TALL = 40;
+      roofMat.onBeforeCompile = sh => {
+        sh.vertexShader = sh.vertexShader.replace('#include <uv_vertex>',
+          `vUv = vec2(0.5) + (modelMatrix * vec4(position, 1.0)).xz / vec2(${WP.toFixed(1)}, -${HP.toFixed(1)});`);
+      };
+      // Plain roofs: weathered membrane sheets. Resolve seams only at rooftop scale;
+      // use one broad noise octave instead of two, with no roof texture or extra mesh.
       const plainMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+      plainMat.extensions = { derivatives: true };
       plainMat.onBeforeCompile = sh => {
-        sh.vertexShader = 'varying vec2 vW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vW = (modelMatrix * vec4(transformed, 1.0)).xz;');
+        sh.vertexShader = 'varying vec2 vW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vW = uv;');
         sh.fragmentShader = `varying vec2 vW;
 float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
-` + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb *= 0.9 + 0.12 * vnoise(vW * 0.35) + 0.08 * vnoise(vW * 0.06);');
+` + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+  {
+    vec2 px = fwidth(vW);
+    float footprint = max(px.x, px.y);
+    if (footprint < 5.0) {
+      float type = floor(vW.x / 4096.0 + 0.5);
+      vec2 local = vec2(vW.x - type * 4096.0, vW.y);
+      float wear = vnoise(local * 0.16) - 0.5;
+      diffuseColor.rgb *= 1.0 + 0.24 * wear * (1.0 - smoothstep(1.0, 5.0, footprint));
+      if (type == 1.0 && footprint < 0.8) {
+        // Double-loaded rows with an unpainted drive aisle between them.
+        vec2 lot = abs(fract(local / vec2(2.7, 16.0) + 0.5) - 0.5) * vec2(2.7, 16.0);
+        float stripe = min(lot.x, lot.y);
+        float mark = (1.0 - smoothstep(0.035, 0.09 + footprint * 0.5, stripe)) * step(lot.y, 5.0);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.76, 0.73, 0.62), mark * (1.0 - smoothstep(0.16, 0.8, footprint)));
+      } else if (type == 2.0 || type == 3.0) {
+        // Standing seams on small homes, translucent roof lights on long sheds.
+        float rib = abs(fract(local.x / 1.1) - 0.5);
+        diffuseColor.rgb *= 1.0 - 0.17 * (1.0 - smoothstep(0.01, 0.09, rib)) * (1.0 - smoothstep(0.08, 0.35, footprint));
+        if (type == 2.0) {
+          vec2 cell = abs(fract(local / vec2(14.0, 11.0)) - 0.5);
+          float strip = (1.0 - smoothstep(0.27, 0.31, cell.x)) * (1.0 - smoothstep(0.05, 0.09, cell.y));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.23, 0.32, 0.34), strip * (1.0 - smoothstep(0.45, 1.5, footprint)));
+        }
+      } else if (footprint < 0.65) {
+        vec2 sheet = local / vec2(2.4, 8.0);
+        sheet.y += 0.5 * mod(floor(sheet.x), 2.0);
+        vec2 edge = (0.5 - abs(fract(sheet) - 0.5)) * vec2(2.4, 8.0);
+        float seam = 1.0 - smoothstep(0.01, 0.055 + footprint, min(edge.x, edge.y));
+        float panelTone = h21(floor(sheet)) - 0.5;
+        diffuseColor.rgb *= 1.0 + (0.105 * panelTone - 0.18 * seam) * (1.0 - smoothstep(0.04, 0.65, footprint));
+        ${LITE ? '' : `
+        if (type == 4.0) {
+          // Flat service cabinet and paired fan grilles; never a physical obstacle.
+          vec2 p = abs(local);
+          float casing = max(p.x - 2.35, p.y - 1.14);
+          float vent = length(vec2(p.x - 1.12, p.y));
+          vec3 metal = mix(vec3(0.38, 0.41, 0.40), vec3(0.09, 0.12, 0.13), 1.0 - smoothstep(0.70, 0.83, vent));
+          float edge = 1.0 - smoothstep(0.02, 0.14, abs(casing));
+          diffuseColor.rgb = mix(diffuseColor.rgb, metal * (1.0 - edge * 0.6),
+            (1.0 - smoothstep(0.04, 0.19, casing)) * (1.0 - smoothstep(0.35, 0.65, footprint)));
+        }`}
+      }
+    }
+  }`);
       };
       const rimMat = new THREE.LineBasicMaterial({ color: 0x8c8880, transparent: true, opacity: 0.45, depthWrite: false });   // faint roof edge, so a roof reads against the ground behind it
-      const WP = (NX - 1) * CELL, HP = (NY - 1) * CELL, TALL = 40;
+      const HOMES = [[205, 219, 199], [236, 218, 181], [207, 222, 226], [237, 204, 189], [223, 216, 196]];
       const FAC_LOW = [[226, 222, 212], [214, 204, 186], [196, 182, 158], [172, 168, 160], [190, 186, 176], [205, 196, 182], [160, 150, 136]];
-      const FAC_TALL = [[232, 230, 224], [222, 218, 208], [200, 196, 186], [150, 166, 182], [118, 134, 152], [176, 170, 160], [208, 198, 180]];
+      const FAC_TALL = [[238, 233, 218], [225, 229, 226], [223, 204, 183], [206, 215, 220], [230, 218, 203]];
+      const OFFICE = [[170, 192, 199], [150, 175, 186], [211, 212, 206], [185, 200, 203]];
+      const bayWidths = [34, 39, 46, 54];   // decimetres, ordinary lanai blocks
+      const signature = { [CAPITOL]: [237, 220, 190], [BANK]: [226, 211, 182], [RAINBOW]: [248, 244, 229] };
       for (const [key, list] of sq) {
         const [kx, kz] = key.split(',').map(Number), ox = kx * 10000, oz = kz * 10000;   // mesh origin, dm
         let nw = 0, nwi = 0, nr = 0, nri = 0, ne = 0;
@@ -1230,20 +1367,39 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
           // walls: a facade colour per building (white render, tan, stone, concrete, blue-grey glass; towers lean to
           // white and glass), with a quarter of the roof colour mixed in so neighbours differ
           const wh = Math.imul((b.rgb ^ (yb * 31) ^ (yt * 7919) ^ (b.rings[0].length * 104729)) >>> 0, 2246822519) >>> 0;
-          const FAC = hh > 300 ? FAC_TALL : FAC_LOW, fc = FAC[wh % FAC.length], fl = 0.92 + ((wh >> 10) & 63) / 63 * 0.16;
+          const lanai = b.style === LANAI, bayWidth = bayWidths[wh >>> 30];
+          const FAC = b.home ? HOMES : b.style === GLASS ? OFFICE : hh > 300 ? FAC_TALL : FAC_LOW;
+          const fc = signature[b.style] || FAC[wh % FAC.length], fl = 0.92 + ((wh >> 10) & 63) / 63 * 0.16;
           const wr = (fc[0] * 0.75 + R * 0.25) * fl, wg = (fc[1] * 0.75 + G * 0.25) * fl, wb = (fc[2] * 0.75 + Bl * 0.25) * fl;
+          let longest = 0, east = 1, south = 0;
           for (const r of b.rings) {
             const n = r.length / 2; let u = 0;
             for (let i = 0; i < n; i++) {           // walls: 4 vertices per edge, flat shade from the sun
               const j = (i + 1) % n, ax = r[2 * i] - ox, az = r[2 * i + 1] - oz, bx = r[2 * j] - ox, bz = r[2 * j + 1] - oz;
               const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz) || 1;
+              if (r === b.rings[0] && len > longest) { longest = len; east = dx / len; south = dz / len; }
               // Bake cool sky fill and warm direct light once per wall, in the existing colour bytes.
               const sunward = Math.max(0, (-dz / len) * L.x + (dx / len) * L.z);
               const c = [lin(wr * (0.455 + 0.65 * sunward)), lin(wg * (0.48 + 0.60 * sunward)), lin(wb * (0.52 + 0.52 * sunward))];
-              const u0 = u % 30000, u1 = u0 + Math.round(len); u += Math.round(len);
+              // Warm end panels on the hotel slab, not on its long balcony elevations.
+              if (b.style === RAINBOW && Math.abs(dz) > Math.abs(dx)) { c[1] *= 0.59; c[2] *= 0.38; }
+              let u0 = u % 30000, u1 = u0 + Math.round(len), profile = b.style * 4096 + hh;
+              u += Math.round(len);
+              // Fit whole bays between corners. Short returns become solid
+              // piers or punched windows instead of sliced balcony grids.
+              if (lanai || b.style === RAINBOW) {
+                const end = b.style === RAINBOW ? Math.abs(dz) > Math.abs(dx)
+                  : len < Math.min(210, Math.max(b.footprint.x1 - b.footprint.x0, b.footprint.z1 - b.footprint.z0) * 0.46);
+                if (end || len < 32) {
+                  profile = len < 54 || b.style === RAINBOW || (wh & 8) ? 0 : hh;
+                  if (lanai) { c[0] *= 0.88; c[1] *= 0.85; c[2] *= 0.81; }
+                } else {
+                  u0 = 0; u1 = 42 * Math.max(1, Math.round(len / (lanai ? bayWidth : 42)));
+                }
+              }
               for (const [x, y, z, uu, hy] of [[ax, yb, az, u0, 0], [bx, yb, bz, u1, 0], [bx, yt, bz, u1, hh], [ax, yt, az, u0, hh]]) {
                 pos[v * 3] = x; pos[v * 3 + 1] = y; pos[v * 3 + 2] = z; colr.set(c, v * 3);
-                fac[v * 3] = uu; fac[v * 3 + 1] = hy; fac[v * 3 + 2] = hh; v++;
+                fac[v * 3] = uu; fac[v * 3 + 1] = hy; fac[v * 3 + 2] = profile; v++;
               }
               const a = v - 4; ind.set([a, a + 1, a + 2, a, a + 2, a + 3], q); q += 6;
               epos.set([ax, yt + 2, az, bx, yt + 2, bz], e * 3); e += 2;   // roof rim, 0.2 m up
@@ -1262,11 +1418,28 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
             const v = ((c * 0.65 + gr * 0.35) * 1.12 + 10) * vb;
             return Math.max(0, Math.min(232, v > 178 ? 178 + (v - 178) * 0.46 : v));
           };
-          const rc = [lin(tone(R + warm * 14)), lin(tone(G)), lin(tone(Bl - warm * 14))];
+          const rc = b.style === GARAGE ? [49, 49, 46] : [lin(tone(R + warm * 14)), lin(tone(G)), lin(tone(Bl - warm * 14))];
+          const box = b.footprint;
+          const cx = box ? (box.x0 + box.x1) / 2 : ox, cz = box ? (box.z0 + box.z1) / 2 : oz;
+          // Each 4096 m UV band is one roof finish. Keep equipment away from edges,
+          // holes, low roofs and special landmarks. Bridge decks have no footprint.
+          let finish = b.style === GARAGE ? 1 : b.style === SHED ? 2 : b.home ? 3 : 0;
+          if (!LITE && box && !finish && b.style <= GLASS && hh > 125 && b.rings.length === 1 &&
+              longest > 160 && inRing(b.rings[0], cx, cz) && !(wh & 1)) {
+            const clear = all.every((p, i) => {
+              const q = all[(i + 1) % all.length], dx = q.x - p.x, dz = q.y - p.y;
+              const t = THREE.MathUtils.clamp(((cx - p.x) * dx + (cz - p.y) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+              return Math.hypot(p.x + t * dx - cx, p.y + t * dz - cz) > 30;
+            });
+            if (clear) finish = 4;
+          }
           const A = b.top - b.base > TALL ? RT : RR, s0 = A.v;
           for (const p of all) {
             A.pos[A.v * 3] = p.x - ox; A.pos[A.v * 3 + 1] = yt; A.pos[A.v * 3 + 2] = p.y - oz;
-            A.uv[A.v * 2] = (p.x / 10 + WP / 2) / WP; A.uv[A.v * 2 + 1] = (HP / 2 - p.y / 10) / HP; A.col.set(rc, A.v * 3); A.v++;
+            const dx = (p.x - cx) / 10, dz = (p.y - cz) / 10;
+            A.uv[A.v * 2] = finish * 4096 + dx * east + dz * south;
+            A.uv[A.v * 2 + 1] = dz * east - dx * south;
+            A.col.set(rc, A.v * 3); A.v++;
           }
           for (const t of tris) { A.ind.set([s0 + t[0], s0 + t[2], s0 + t[1]], A.q); A.q += 3; }
         }
@@ -1303,7 +1476,17 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
     // roof from ground. Paint the footprints out of the ground copy (filled from the surrounding ground, toned toward
     // pavement) and darken a soft ring at each base. Roofs keep the original photo. Buildings off -> original ground.
     let groundTex = null;
-    function cleanGround() {
+    async function loadBake() {
+      let url;
+      try {
+        url = await load('urban.png', 'url');
+        const img = new Image(); img.src = url; await img.decode();
+        if (img.width !== 1024 || img.height !== 853) throw new Error('Unexpected urban mask size');
+        return img;
+      } catch (e) { console.warn('Using local urban coverage without baked shade:', e.message); return null; }
+      finally { if (url) URL.revokeObjectURL(url); }
+    }
+    function cleanGround(bake) {
       // blurs run on a quarter-size copy (full-size canvas blurs froze some browsers); only the cut-out and the
       // pavement tint are drawn at full size
       const t0 = performance.now();
@@ -1339,8 +1522,23 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       o.imageSmoothingEnabled = true; o.drawImage(S, 0, 0, w, h); o.drawImage(A, 0, 0);
       o.globalAlpha = 0.35; o.fillStyle = '#7f7e79'; fillFp(o); o.globalAlpha = 1;      // toward pavement
       o.globalCompositeOperation = 'multiply'; o.drawImage(M, 0, 0, w, h); o.globalCompositeOperation = 'source-over';   // base ring
-      // urban mask (quarter size): share of building within ~60 m, minus green and water, so parks and fields keep the photo
-      {
+      // tools/bake_island.py packs pavement, building shade and canopy into the old mask's one read.
+      // Apply the same ragged edge as the city; the offline raster includes parts outside play.
+      if (bake) {
+        const [mask, ctx] = mk(sw, shh);
+        ctx.drawImage(bake, 0, 0);
+        const pixels = ctx.getImageData(0, 0, sw, shh), data = pixels.data;
+        for (let y = 0; y < shh; y++) for (let x = 0; x < sw; x++) {
+          const i = (y * sw + x) * 4;
+          if (!(data[i] | data[i + 1] | data[i + 2])) continue;
+          const edge = edgeAt(((x + 0.5) / sw - 0.5) * WP, ((y + 0.5) / shh - 0.5) * HP);
+          if (edge >= 0.98) continue;
+          const k = THREE.MathUtils.smoothstep(edge, 0.75, 0.98);
+          data[i] *= k; data[i + 1] *= k; data[i + 2] *= k;
+        }
+        ctx.putImageData(pixels, 0, 0);
+        URBAN.map.value = new THREE.CanvasTexture(mask);
+      } else {
         const [Dn, dn] = mk(sw, shh); dn.filter = 'blur(5px)'; dn.drawImage(M0, 0, 0); dn.filter = 'none';
         const dd = dn.getImageData(0, 0, sw, shh).data;
         const [Pq, pq] = mk(sw, shh); pq.drawImage(img, 0, 0, sw, shh); const pd = pq.getImageData(0, 0, sw, shh).data;
@@ -1350,14 +1548,16 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
           let u = Math.min(1, Math.max(0, (cov - 0.06) / 0.16));
           if (G > R + 6 && G > B + 2) u *= 0.15;            // grass and trees stay photo
           if (B > R + 12 && G > R) u = 0;                    // water stays water
-          u8[i * 4] = u8[i * 4 + 1] = u8[i * 4 + 2] = Math.round(u * 255); u8[i * 4 + 3] = 255;
+          u8[i * 4] = Math.round(u * 255); u8[i * 4 + 3] = 255;
         }
         uc.putImageData(ud, 0, 0);
         const [U2, u2] = mk(sw, shh); u2.filter = 'blur(1.5px)'; u2.drawImage(U, 0, 0);
-        const ut = new THREE.CanvasTexture(U2); ut.minFilter = THREE.LinearFilter; URBAN.map.value = ut;
+        URBAN.map.value = new THREE.CanvasTexture(U2);
       }
+      URBAN.map.value.minFilter = THREE.LinearFilter;
+      URBAN.map.value.generateMipmaps = false;
       groundTex = new THREE.CanvasTexture(O); groundTex.encoding = THREE.sRGBEncoding; groundTex.anisotropy = tex.anisotropy;
-      photoMat.map = groundTex; photoMat.needsUpdate = true;
+      photoMat.map = st.buildings ? groundTex : tex; photoMat.needsUpdate = true;
       st.groundMs = [Math.round(t1 - t0), Math.round(performance.now() - t1)];
     }
     // ---- tree culling (perf, 2026-11-03): trees are drawn only in 250 m cells some camera (main view or an open UAS feed)
@@ -1424,10 +1624,13 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       function leafColour(x, z, out, palm, seed) {
         // Keep local photo variation, with a little warm/cool variation shared by all tiers of this tree.
         let [R, G, B] = photoAt(x, z);
-        const w = palm ? 0.32 : 0.4, warm = ((seed >>> 16) & 255) / 255 - 0.5;
-        R = R * w + (67 + 24 * warm) * (1 - w);
-        G = G * w + (palm ? 110 : 102) * (1 - w);
-        B = B * w + (53 - 16 * warm) * (1 - w);
+        // Grey paving and bright concrete beneath isolated street trees shouldn't
+        // bleach their crowns. Give leafy parks more of the local photo palette.
+        const green = THREE.MathUtils.clamp((G - Math.max(R, B)) / 28, 0, 1);
+        const w = 0.2 + 0.22 * green, warm = ((seed >>> 16) & 255) / 255 - 0.5;
+        R = R * w + ((palm ? 85 : 72) + 34 * warm) * (1 - w);
+        G = G * w + (palm ? 119 : 107) * (1 - w);
+        B = B * w + (58 + 10 * green - 21 * warm) * (1 - w);
         const lum = 0.3 * R + 0.59 * G + 0.11 * B, k = Math.min(1.24, Math.max(0.75, (98 + 10 * warm) / Math.max(1, lum)));
         return out.setRGB(Math.min(1, R * k / 255), Math.min(1, G * k / 255), Math.min(1, B * k / 255)).convertSRGBToLinear();
       }
@@ -1440,7 +1643,11 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
           x *= k; y *= k; z *= k;
           if (y < -0.5) y = -0.5 + (y + 0.5) * 0.4;                    // flatter underneath
           p.setXYZ(i, x, y, z);
-          const sh = 0.63 + 0.37 * Math.min(1, Math.max(0, (y + 0.6) / 1.5)); c[i * 3] = c[i * 3 + 1] = c[i * 3 + 2] = sh;
+          // Same three LOD silhouettes. Cooler undersides and uneven sunlit
+          // clusters use the existing colour bytes, not another leaf layer.
+          const top = THREE.MathUtils.clamp((y + 0.6) / 1.5, 0, 1);
+          const sh = 0.54 + 0.52 * top + 0.075 * Math.sin(a * x + b * z + seed);
+          c[i * 3] = sh * (0.88 + 0.24 * top); c[i * 3 + 1] = sh; c[i * 3 + 2] = sh * (1.14 - 0.25 * top);
         }
         g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.computeVertexNormals(); return g;
       }
@@ -1453,7 +1660,12 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
             const pt = (t, side) => { const w = 0.16 * Math.sin(Math.PI * Math.min(1, t * 1.15)) * side, yy = up * t - 0.6 * t * t;
               return [ca * t - sa * w, yy, sa * t + ca * w]; };
             const q = [pt(t0, -1), pt(t1, -1), pt(t1, 1), pt(t0, 1)];
-            for (const k of [0, 1, 2, 0, 2, 3]) { P.push(...q[k]); const sh = 0.6 + 0.4 * (1 - (k === 0 || k === 3 ? t0 : t1)); C.push(sh, sh, sh); }
+            const tone = 0.96 + 0.13 * Math.cos(f * 2.4);
+            for (const k of [0, 1, 2, 0, 2, 3]) {
+              P.push(...q[k]);
+              const t = k === 0 || k === 3 ? t0 : t1, sh = (1 - 0.4 * t) * tone;
+              C.push(sh * (1.12 - t * 0.18), sh, sh * (0.84 + t * 0.22));
+            }
           }
         }
         const g = new THREE.BufferGeometry();
@@ -1530,11 +1742,14 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
     }
     const metaEl = document.getElementById('city-meta');
     async function init() {
+      const bake = loadBake();
       let d;
       try { d = await load('city.json', 'json'); }
       catch (e) { console.warn('city.json not loaded:', e.message); if (metaEl) metaEl.textContent = 'Buildings and trees: data not found.'; BOOT.done('city'); return; }
       const t0 = performance.now();
       [OB, OT] = await Promise.all([grid(d.ob), grid(d.ot)]);
+      // A slow optional asset must not hold up the city or observer visibility.
+      const [mask, paint] = await Promise.all([Promise.race([bake, new Promise(resolve => setTimeout(resolve, 250, null))]), paintWithinBudget()]);
       { // trimmed edge (TRIM): drop buildings and trees out in the false land, where they would stand bright in the shadow
         d.b = d.b.filter(b => edgeAt(b[3][0] / 10, b[3][1] / 10) > 0.75);
         const t = []; for (let i = 0; i < d.t.length; i += 4) if (edgeAt(d.t[i] / 10, d.t[i + 1] / 10) > 0.75) t.push(d.t[i], d.t[i + 1], d.t[i + 2], d.t[i + 3]); d.t = t; }
@@ -1549,7 +1764,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
             if (rr >= 0 && cc >= 0 && rr < NY && cc < NX && Math.hypot((cc + 0.5) * CELL - HW - x, (rr + 0.5) * CELL - HH - z) <= r + CELL / 2) OT[rr * NX + cc] = 0;
         }
         d.t = t; }
-      buildBuildings(d.b); cleanGround(); buildTrees(d.t);
+      buildBuildings(d.b, paint); cleanGround(mask); buildTrees(d.t);
       st.parts = d.b.length; st.trees_n = d.t.length / 4; st.ms = Math.round(performance.now() - t0);
       grp.scale.y = ex; grp.visible = true; bGrp.visible = st.buildings; tGrp.visible = st.trees;
       st.ready = true; blockers(); if (VS.op) runViewshed(); if (onCityReady) onCityReady(); fillOpList(); BOOT.done('city');
@@ -1561,6 +1776,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
     }
     function set(which, on) {
       st[which] = on; (which === 'buildings' ? bGrp : tGrp).visible = on;
+      URBAN.shade.value.set(st.buildings ? 0.72 : 0, st.trees ? 0.32 : 0);
       if (which === 'buildings' && groundTex) { photoMat.map = on ? groundTex : tex; photoMat.needsUpdate = true; }
       blockers(); if (VS.op) runViewshed();
     }
@@ -1665,19 +1881,40 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
         if (run.length >= 4) out.push([wd, cls, run]);
         return out;
       });
+      const paint = await paintWithinBudget();
+      const key = (x, z) => x * 1000000 + z; // exact integer pairs, in dm
+      const crossings = new Set((paint?.crossings || []).map(([x, z]) => key(x, z)));
       const P = [], C = [], I = [], RA = [];   // RA: across (-1..1 asphalt, +-1.5 kerb), along (m), half-width (m)
       let v = 0;
+      // Share the road triangles, changing only the asphalt UVs either side of a crossing.
+      // Negative width means distance to the marked node, not distance along the whole road.
+      const markedEnd = (src, distance, other = src) => {
+        const first = v;
+        for (let i = src * 3; i < src * 3 + 6; i += 3) {
+          const j = i + (other - src) * 3;
+          P.push((P[i] + P[j]) / 2, (P[i + 1] + P[j + 1]) / 2, (P[i + 2] + P[j + 2]) / 2);
+          C.push(C[i], C[i + 1], C[i + 2]);
+          RA.push(RA[i], distance, -RA[i + 2]); v++;
+        }
+        return first;
+      };
       for (const [wd, cls, f] of d.r) {
         const hw = wd / 20, kerb = cls < 2 ? Math.min(0.45, hw * 0.12) : 0, lift = ROAD_LIFT[cls];
         // densify to <= 10 m so the ribbon follows the 10 m terrain
         const pts = [];
         for (let i = 0; i < f.length - 2; i += 2) {
           const ax = f[i] / 10, az = f[i + 1] / 10, bx = f[i + 2] / 10, bz = f[i + 3] / 10, n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 10));
-          for (let k = 0; k < n; k++) pts.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n]);
+          for (let k = 0; k < n; k++) pts.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n,
+            k === 0 && kerb && crossings.has(key(f[i], f[i + 1]))]);
         }
-        pts.push([f[f.length - 2] / 10, f[f.length - 1] / 10]);
+        pts.push([f[f.length - 2] / 10, f[f.length - 1] / 10, kerb && crossings.has(key(f[f.length - 2], f[f.length - 1]))]);
         if (pts.length < 2) continue;
-        const cols = kerb ? 6 : 2, start = v; let along = 0;
+        // Kaka'ako's parallel freight lanes are mapped as 4 m service
+        // roads ~3 m apart. Paint the ribbons themselves, not below them.
+        const freight = cls === 2 && wd === 40 && f.length === 4 &&
+          pts.every(([x, z]) => x > -3610 && x < -3270 && z > -795 && z < -428) &&
+          Math.hypot(f[2] - f[0], f[3] - f[1]) > 420;
+        let last = v, along = 0;
         for (let k = 0; k < pts.length; k++) {
           if (k) along += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
           const a = pts[Math.max(0, k - 1)], b = pts[Math.min(pts.length - 1, k + 1)];
@@ -1686,12 +1923,51 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
           const ai = hw - kerb;
           const across = kerb ? [[hw, KERB, -0.04, 1.5], [ai, KERB, -0.04, 1.5], [ai, ASPH[cls], 0, 1], [-ai, ASPH[cls], 0, -1], [-ai, KERB, -0.04, -1.5], [-hw, KERB, -0.04, -1.5]]
                               : [[hw, ASPH[cls], 0, 1], [-hw, ASPH[cls], 0, -1]];
-          for (const [o, c, dy, a] of across) { P.push(x + px * o, y + lift + dy, z + pz * o); C.push(c[0], c[1], c[2]); RA.push(a, along, ai); v++; }
-          if (k) {
-            const r0 = start + (k - 1) * cols, r1 = start + k * cols;
-            const strips = kerb ? [0, 2, 4] : [0];
-            for (const j of strips) I.push(r0 + j, r0 + j + 1, r1 + j, r0 + j + 1, r1 + j + 1, r1 + j);   // wound to face up
+          const here = v;
+          for (const [o, c, dy, a] of across) {
+            P.push(x + px * o, y + lift + dy, z + pz * o); C.push(c[0], c[1], c[2]);
+            if (freight) RA.push(a + 0.86, along / 12, 0);
+            else RA.push(a, along, ai);
+            v++;
           }
+          if (k) {
+            for (const j of kerb ? [0, 2, 4] : [0]) {
+              let s = last + j, t = here + j;
+              if (j === 2 && (pts[k - 1][2] || pts[k][2])) {
+                const len = along - RA[last * 3 + 1];
+                s = markedEnd(s, pts[k - 1][2] ? 0 : len);
+                // A short block with two crossings needs a nonzero distance in the middle.
+                if (pts[k - 1][2] && pts[k][2]) {
+                  const mid = markedEnd(last + j, len / 2, t);
+                  I.push(s, s + 1, mid, s + 1, mid + 1, mid);
+                  s = mid;
+                }
+                t = markedEnd(t, pts[k][2] ? 0 : len);
+              }
+              I.push(s, s + 1, t, s + 1, t + 1, t);
+            }
+          }
+          last = here;
+        }
+      }
+      // Two edges per row, not a mesh per space. Width zero reserves local bay UVs.
+      // Keep these strips below service roads and out of the network built from d.r.
+      const lots = [[119, 119, 116], [128, 127, 122], [112, 114, 115]].map(c => c.map(lin));
+      let bays = 0;
+      for (const [ax, az, bx, bz, count] of paint?.rows || []) {
+        const n = Math.abs(count), steps = Math.ceil(n / 3);
+        if (edgeAt(ax / 10, az / 10) <= 0.75 || edgeAt(bx / 10, bz / 10) <= 0.75) continue;
+        const dx = (bx - ax) / 10, dz = (bz - az) / 10, k = 2.4 / Math.hypot(dx, dz);
+        const c = lots[Math.abs(ax + bz) % lots.length];
+        bays += n;
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps;
+          for (const side of [-1, 1]) {
+            const x = ax / 10 + dx * u - dz * k * side, z = az / 10 + dz * u + dx * k * side;
+            P.push(x, heightAt(x, z) + 0.14, z); C.push(c[0], c[1], c[2]);
+            RA.push(side * Math.sign(count), u * n, 0); v++;
+          }
+          if (i) I.push(v - 4, v - 3, v - 2, v - 3, v - 1, v - 2);
         }
       }
       const g = new THREE.BufferGeometry();
@@ -1714,31 +1990,84 @@ float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
   return mix(mix(rh21(i), rh21(i + vec2(1, 0)), f.x), mix(rh21(i + vec2(0, 1)), rh21(i + vec2(1, 1)), f.x), f.y); }
 ` + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
   {
-    float px = max(length(fwidth(vRW)), 0.01), a = abs(vRA.x), hw = max(vRA.z, 0.5);
+    float px = max(length(fwidth(vRW)), 0.01), a = abs(vRA.x), hw = max(abs(vRA.z), 0.5);
+    vec2 bayPx = fwidth(vRA.xy) * vec2(2.4, 2.7);
     float fine = 1.0 - smoothstep(0.15, 0.6, px), mid = 1.0 - smoothstep(0.8, 3.0, px);
-    float grain = mix(0.5, rnoise(vRW * 2.2) * 0.6 + rnoise(vRW * 6.0) * 0.4, fine);
-    if (a > 1.01) {                                         // kerb: concrete
-      diffuseColor.rgb *= 0.86 + 0.24 * grain;
+    // Skip all noise when the road is subpixel.
+    float grain = 0.5;
+    if (fine > 0.0) grain = mix(0.5, rnoise(vRW * 2.2), fine);
+    if (vRA.z == 0.0) {
+      float divider = abs(fract(vRA.y + 0.5) - 0.5) * 2.7;
+      // Filter across each stripe, not along its length at a grazing angle.
+      vec2 stripe = vec2(abs(vRA.x - 0.86) * 2.4, divider);
+      vec2 ink = (1.0 - smoothstep(vec2(0.03), 0.085 + bayPx * 0.55, stripe))
+        * (1.0 - smoothstep(vec2(0.16), vec2(1.12), bayPx)) / (1.0 + 2.4 * bayPx);
+      float paint = max(ink.x, ink.y);
+      diffuseColor.rgb = mix(diffuseColor.rgb * (0.90 + grain * 0.20), vec3(0.62, 0.60, 0.51), paint * 0.76);
+    } else if (a > 1.01) {                                 // jointed concrete kerb
+      float joint = 1.0 - smoothstep(0.01, 0.045 + px, abs(fract(vRA.y / 2.4) - 0.5) * 2.4);
+      diffuseColor.rgb *= 0.86 + 0.24 * grain - 0.21 * joint * fine;
+    } else if (mid == 0.0) {
+      diffuseColor.rgb *= 0.87;
     } else {
       float patchN = rnoise(vRW * 0.09 + 3.7), patch2 = rnoise(vRW * 0.33 + 9.1);
       float shade = 0.9 + 0.2 * grain * fine + 0.1 * (1.0 - fine);
       shade *= 0.9 + 0.2 * smoothstep(0.35, 0.8, patchN) * mid - 0.06 * smoothstep(0.6, 0.85, patch2) * mid;
       float wheel = smoothstep(0.18, 0.3, a) * (1.0 - smoothstep(0.42, 0.56, a)) * step(3.0, hw);
       shade *= 1.0 - 0.07 * wheel * mid;                                    // wheel paths
-      shade *= mix(0.84, 1.0, smoothstep(0.98, 0.78, a));                   // grime by the kerb
-      diffuseColor.rgb *= shade;
-      float lw = 0.08 / hw, dash = step(fract(vRA.y / 9.0), 0.5);           // 0.16 m line, 4.5 m dashes
-      float line = (1.0 - smoothstep(lw * 0.6, lw, a)) * dash * step(2.8, hw) * mid * (0.55 + 0.45 * rnoise(vRW * 1.3));
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5, 0.5, 0.47), line * 0.75);
+      shade *= 1.0 - 0.16 * smoothstep(0.78, 0.98, a);                     // grime by the kerb
+      diffuseColor.rgb *= mix(0.87, shade, min(1.0, mid * 4.0));
+      if (vRA.z < 0.0) {
+        float stripe = abs(fract(a * hw / 1.05 + 0.5) - 0.5);
+        float bars = (1.0 - smoothstep(0.18, 0.32, stripe)) * (1.0 - smoothstep(1.4, 1.55, vRA.y));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.65, 0.64, 0.57), bars * fine * (0.50 + 0.35 * grain));
+      } else {
+        float lw = 0.08 / hw, dash = step(fract(vRA.y / 9.0), 0.5);
+        float line = (1.0 - smoothstep(lw * 0.6, lw, a)) * dash * step(2.8, hw) * mid * (0.55 + 0.45 * grain);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.56, 0.51, 0.36), line * 0.75);
+      }
     }
   }`);
       };
       const mesh = new THREE.Mesh(g, mat); grp.add(mesh); grp.scale.y = ex;
       grp.visible = URBAN.on.value === 1;
-      window.__roadsStat = { roads: d.r.length, verts: v, tris: I.length / 3 };
+      window.__roadsStat = { roads: d.r.length, verts: v, tris: I.length / 3, bays };
       ROADNET = buildRoadNet(d.r);
       if (onRoadNet) onRoadNet(); BOOT.done('roads');
+      addSurfacePaint().catch(err => console.warn('Optional surface paint unavailable', err));
     })();
+    // One indexed, non-pickable layer under Hybrid. Never part of the road
+    // network, depth buffer, visibility calculations or boot dependencies.
+    async function addSurfacePaint() {
+      const bytes = await load('surfaces.bin');
+      const raw = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+      const [n, count] = new Uint32Array(raw, 0, 2);
+      const xz = new Int16Array(raw, 8, n * 4), packed = new Uint16Array(raw, 8, n * 4);
+      const indices = new Uint16Array(raw, 8 + n * 8, count);
+      const pos = new Float32Array(n * 3), uv = new Uint16Array(n * 2);
+      for (let i = 0; i < n; i++) {
+        const x = xz[i * 4] / 5, z = xz[i * 4 + 1] / 5;
+        // Match PlaneGeometry's diagonal exactly, including on sloping fields.
+        const u = (x + HW) / CELL - 0.5, v = (z + HH) / CELL - 0.5;
+        const c = Math.floor(u), r = Math.floor(v), a = r * NX + c, s = u - c, t = v - r;
+        const y = s + t <= 1 ? HG[a] * (1 - s - t) + HG[a + 1] * s + HG[a + NX] * t
+          : HG[a + NX + 1] * (s + t - 1) + HG[a + 1] * (1 - t) + HG[a + NX] * (1 - s);
+        pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
+        uv[i * 2] = packed[i * 4 + 2]; uv[i * 2 + 1] = packed[i * 4 + 3];
+      }
+      const url = URL.createObjectURL(new Blob([raw.slice(8 + n * 8 + count * 2)], { type: 'image/png' }));
+      let map;
+      try { map = await new THREE.TextureLoader().loadAsync(url); } finally { URL.revokeObjectURL(url); }
+      map.flipY = false; map.encoding = THREE.sRGBEncoding;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2, true));
+      g.setIndex(new THREE.BufferAttribute(indices.slice(), 1));
+      const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+      mesh.name = 'surface paint'; mesh.renderOrder = 2; mesh.raycast = () => {};
+      grp.add(mesh); window.__roadsStat.paintTris = count / 3;
+    }
     return { grp };
   })();
   { const tb = document.getElementById('tg-bldg'), tt = document.getElementById('tg-trees');
@@ -6139,14 +6468,15 @@ void main(){
       @media (max-width:700px){body.touch #bar{gap:5px} body.touch button{padding:6px 10px} body.touch #f-msg{line-height:1.35}}
       #wrap{display:flex;flex-direction:column;height:100%}
       #fv{display:block;width:100%;flex:1 1 auto;min-height:0;object-fit:contain;background:#000;cursor:crosshair}
-      #bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;border-top:1px solid #2c3a2f}
-      button,input{font:12px ui-monospace,Menlo,Consolas,monospace;color:#e6e9df;background:#141b16;border:1px solid #3a4a3d;border-radius:4px;padding:4px 8px}
-      button[aria-pressed=true]{border-color:#d6b25a;color:#d6b25a}
+      #bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;border-top:1px solid #526354;background:#111915}
+      button,input{font:12px ui-monospace,Menlo,Consolas,monospace;color:#f0f2e9;background:#1b2620;border:1px solid #526354;border-radius:4px;padding:4px 8px}
+      button[aria-pressed=true]{border-color:#e4bf72;color:#ffe09d;background:#403823}
+      button:focus-visible,input:focus-visible{outline:2px solid #e4bf72;outline-offset:1px}
       button:disabled{opacity:.4} [hidden]{display:none!important}
       #f-strike{border-color:#c8402c;color:#ffb3a5;font-weight:600} #f-strike.armed{background:#5a1a10}
       #f-abort{border-color:#d6b25a;color:#d6b25a;font-weight:600}
       #f-note{flex:1 1 160px}
-      #f-msg{color:#9aa39a;flex-basis:100%;min-height:1.2em}
+      #f-msg{color:#b7c2b3;flex-basis:100%;min-height:1.2em}
       .sep{width:1px;height:20px;background:#2c3a2f}
       body.watch #bar button:not(#f-mark),body.watch #f-pp{opacity:.35}
       #m-track{border-color:#d6b25a;color:#ffd24a;font-weight:600} #m-track.pick{background:#4a3c12} #fv.pick{cursor:cell}
@@ -6154,7 +6484,7 @@ void main(){
       #m-sensor{display:inline-flex;border:1px solid #6a7a6d;border-radius:14px;padding:2px;background:#070a08}
       #m-sensor button{border:0;border-radius:11px;padding:3px 12px;font-weight:700;letter-spacing:.06em;background:transparent;color:#8a948b}
       #m-sensor button[aria-pressed=true]{background:#e6e9df;color:#0b0f0c}
-      #m-sensor #m-ir[aria-pressed=true]{background:#fff;color:#000;box-shadow:0 0 8px rgba(255,255,255,.55)}
+      #m-sensor #m-ir[aria-pressed=true]{background:#fff;color:#000}
     </style></head><body${FEED_TOUCH ? ' class="touch"' : ''}><div id="wrap">
       <div style="position:relative;flex:1 1 auto;min-height:0;display:flex"><canvas id="fv" width="${FEED_W}" height="${FEED_H}"></canvas></div>
       <div id="bar">
@@ -6595,8 +6925,12 @@ void main(){
     const SHEET = matchMedia('(pointer: coarse) and (max-width: 700px), (pointer: coarse) and (max-height: 500px)');   // phones: panels are sheets, one at a time
     let saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { saved = {}; }
     if (LITE) for (const k of Object.keys(saved)) saved[k].open = false;   // phones: start with the view clear; the toolbar opens panels
-    const save = () => { try { const o = {}; for (const w of wins) {   // as sheets (phones) the place isn't the panel's own: keep the saved one
-      const sv = SHEET.matches && saved[w.id]; o[w.id] = { x: sv ? sv.x : w.offsetLeft, y: sv ? sv.y : w.offsetTop, open: !w.hidden }; }
+    const save = () => { try { const o = {}, sheet = SHEET.matches; for (const w of wins) {
+      // CSS pins sheets to the viewport. Reading offsets on first open forces a full
+      // synchronous layout and would save sheet coordinates as desktop positions.
+      const x = sheet ? (saved[w.id]?.x ?? parseFloat(w.style.left)) : w.offsetLeft;
+      const y = sheet ? (saved[w.id]?.y ?? parseFloat(w.style.top)) : w.offsetTop;
+      o[w.id] = { x, y, open: !w.hidden }; }
       saved = o; localStorage.setItem(KEY, JSON.stringify(o)); } catch (e) {} };
     let z = 10;
     const tbH = () => topbar.offsetHeight;
@@ -6616,7 +6950,9 @@ void main(){
     function front(w) { w.style.zIndex = ++z; }
     function show(w, on) {
       if (on && SHEET.matches) for (const o of wins) if (o !== w) o.hidden = true;
-      w.hidden = !on; if (on) { front(w); clamp(w, w.offsetLeft, w.offsetTop); } sync(); save();
+      w.hidden = !on;
+      if (on) { front(w); if (!SHEET.matches) clamp(w, w.offsetLeft, w.offsetTop); }
+      sync(); save();
     }
     for (const w of wins) {
       const s = saved[w.id] || defaults(w);
@@ -6815,6 +7151,11 @@ void main(){
 
       body.innerHTML = '<nav class="rnav">' + sec.map(s => `<a href="#r-${s[0]}">${s[1]}</a>`).join('') + '</nav>' +
         sec.map(s => `<section id="r-${s[0]}"><h3>${s[1]}</h3>${s[2]}</section>`).join('');
+      // Keep horizontal scrolling local to each wide table, not the whole dialog.
+      for (const table of body.querySelectorAll('table.rt')) {
+        const wrap = document.createElement('div'); wrap.className = 'rt-scroll';
+        table.before(wrap); wrap.appendChild(table);
+      }
       for (const a of body.querySelectorAll('.rnav a')) a.addEventListener('click', e => { e.preventDefault(); body.querySelector(a.getAttribute('href')).scrollIntoView({ block: 'start' }); });
     }
     let built = false;   // built once per page load: the example table runs ~50 trajectory solutions

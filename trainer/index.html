@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Kill Chain Simulator — Fires Lab</title>
-<link rel="stylesheet" href="css/trainer.css?v=2026-12-25e">
+<link rel="stylesheet" href="css/trainer.css?v=2026-12-27a">
 </head>
 <body>
 <canvas id="view" aria-label="3D terrain of Island Urban Terrain with the scenario sketch"></canvas>
@@ -62,7 +62,7 @@
 
 
 <section class="win" id="w-display" aria-label="Display settings" hidden>
-  <header class="win-h"><h2>Display</h2><button class="win-x" aria-label="Close Display">×</button></header>
+  <header class="win-h"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>Display</h2><button class="win-x" aria-label="Close Display">×</button></header>
   <!-- Layout A (Lee, 2026-11-10): the common toggles up top at full weight, the rest folded under More. Tabled for later refinement. -->
   <div class="win-b">
     <div class="lbl">On the map</div>
@@ -99,7 +99,7 @@
 </section>
 
 <section class="win" id="w-ops" aria-label="OPs and viewshed" hidden>
-  <header class="win-h"><h2>OPs &amp; Viewshed</h2><button class="win-x" aria-label="Close OPs and Viewshed">×</button></header>
+  <header class="win-h"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12Q12-4 23 12 12 28 1 12Z"/><circle cx="12" cy="12" r="4"/></svg>OPs &amp; Viewshed</h2><button class="win-x" aria-label="Close OPs and Viewshed">×</button></header>
   <div class="win-b">
     <div class="row"><span class="lbl">Go to</span><button id="home">Whole area</button></div>
     <div class="ops" id="oplist"></div>
@@ -121,7 +121,7 @@
 </section>
 
 <section class="win instr-only" id="w-fires" aria-label="Fires control" hidden>
-  <header class="win-h"><h2>Fires Control</h2><button class="win-x" aria-label="Close Fires Control">×</button></header>
+  <header class="win-h"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 1v7m0 8v7M1 12h7m8 0h7"/></svg>Fires Control</h2><button class="win-x" aria-label="Close Fires Control">×</button></header>
   <div class="win-b">
     <div class="fsec first">
       <h3>Quick fire</h3>
@@ -159,7 +159,7 @@
 </section>
 
 <section class="win instr-only" id="w-opfor" aria-label="OPFOR editor" hidden>
-  <header class="win-h"><h2>OPFOR</h2><button class="win-x" aria-label="Close OPFOR">×</button></header>
+  <header class="win-h"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 10 10-10 10L2 12zM8 12h8"/></svg>OPFOR</h2><button class="win-x" aria-label="Close OPFOR">×</button></header>
   <div class="win-b">
     <div class="row"><select id="op-newtype" aria-label="Type for the new group"></select><button id="op-new">+ New group</button></div>
     <div class="row"><span class="lbl">Routes</span><span class="seg" id="op-rview" role="group" aria-label="Which routes to draw while a group is selected"><button data-v="all" aria-pressed="false">All</button><button data-v="dim" aria-pressed="true">Dim others</button><button data-v="only" aria-pressed="false">This only</button></span></div>
@@ -185,7 +185,7 @@
   </div>
 </section>
 <section class="win" id="w-uas" aria-label="Friendly UAS" hidden>
-  <header class="win-h"><h2>Friendly UAS</h2><button class="win-x" aria-label="Close">×</button></header>
+  <header class="win-h"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 22 19 12 15 2 19zM12 10v11"/></svg>Friendly UAS</h2><button class="win-x" aria-label="Close">×</button></header>
   <div class="win-b">
     <div class="fsec first"><h3>Launch UAS</h3>
       <div class="ulist" id="uas-lps"></div>
@@ -213,7 +213,7 @@
 </div>
 
 <section class="win instr-only" id="w-session" aria-label="Live session" hidden>
-  <header class="win-h"><h2>Live Session</h2><button class="win-x" aria-label="Close Live Session">×</button></header>
+  <header class="win-h"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M8 7q-5 5 0 10M16 7q5 5 0 10M5 4q-8 8 0 16M19 4q8 8 0 16"/></svg>Live Session</h2><button class="win-x" aria-label="Close Live Session">×</button></header>
   <div class="win-b">
     <p class="ss-l">Session code</p>
     <p id="ss-code" class="ss-code"></p>
@@ -233,10 +233,10 @@
   <div class="wl-card">
     <h1 id="wl-title">Kill Chain Simulator</h1>
     <div id="wl-main">
-      <button class="wl-opt wl-big" id="wl-start" type="button"><span class="wl-t">Start Simulation</span><span class="wl-d">God's-eye view of the battlefield. Single player, works offline. You can open a live session later.</span></button>
+      <button class="wl-opt wl-big" id="wl-start" type="button"><span class="wl-t">Start Simulation</span><span class="wl-d">Explore the full exercise on your own. You can host a live session later.</span></button>
       <div class="wl-row">
-        <button class="wl-opt" id="wl-host" type="button"><span class="wl-t">Host Multiplayer Session</span><span class="wl-d">God's-eye view, plus a code for others to join your battlefield.</span></button>
-        <button class="wl-opt" id="wl-join" type="button"><span class="wl-t">Join Multiplayer Session</span><span class="wl-d">Map view only. Participate as an observer from an OP, UAS operator, or Command Post.</span></button>
+        <button class="wl-opt" id="wl-host" type="button"><span class="wl-t">Host Multiplayer Session</span><span class="wl-d">Run the exercise as instructor. Share the session code with your students.</span></button>
+        <button class="wl-opt" id="wl-join" type="button"><span class="wl-t">Join Multiplayer Session</span><span class="wl-d">Enter a code to join as an observer, UAS operator or command post. Map view only.</span></button>
       </div>
     </div>
     <form id="wl-form" hidden novalidate>
@@ -277,7 +277,7 @@
 <script src="vendor/OrbitControls.js"></script>
 <script src="vendor/GLTFLoader.js"></script>
 <script src="vendor/fatlines.js"></script>
-<script src="js/trainer.js?v=2026-12-25e"></script>
+<script src="js/trainer.js?v=2026-12-27a"></script>
 <script>
   window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
 </script>
