@@ -4105,11 +4105,23 @@ void main(){
     // models load on first use (perf/memory, 2026-11-03): a type's file is fetched when a group first contains it
     const asked = new Set(), modelQueue = [], MODEL_CONCURRENCY = 2;
     let modelActive = 0;
+    // Only these types have smaller embedded textures (tools/bake_lite_models.py).
+    // Keep a missing variant's retry inside the same two-slot queue.
+    const liteModels = new Set(['zbd', 'fuel', 'lcu', 'roro', 'eng', 'plz', 'hq17', 'ztz96',
+      'type055', 'type052d', 'type054a', 'type071']);
+    async function loadModel(t) {
+      const url = MODELS[t].url, loader = new THREE.GLTFLoader();
+      if (LITE && liteModels.has(t)) {
+        try { return await loader.loadAsync(url.replace('data/', 'data/lite/')); }
+        catch (e) { console.warn('LITE model unavailable; trying original:', t, e); }
+      }
+      return loader.loadAsync(url);
+    }
     function pumpModels() {
       while (modelActive < MODEL_CONCURRENCY && modelQueue.length) {
         const t = modelQueue.shift();
         modelActive++;
-        new Promise((res, rej) => new THREE.GLTFLoader().load(MODELS[t].url, res, undefined, rej))
+        loadModel(t)
           .then(gl => {
             if (VT[t].foot) { gl.scene.traverse(o => { if (o.isMesh) foot.setModel(o.geometry); }); return; }
             tmpl[t] = gl.scene;
