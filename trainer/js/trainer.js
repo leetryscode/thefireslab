@@ -1070,7 +1070,8 @@ vec3 gradeGround(vec3 base, vec3 lit){
     const l = new THREE.Line2(g, mat); l.computeLineDistances(); return l;
   }
   function dropFat(o) { if (!o) return; o.parent && o.parent.remove(o); o.geometry && o.geometry.dispose(); if (o.material) { fatMats.delete(o.material); o.material.dispose(); } }
-  function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); if (FXAA) FXAA.resize(); camera.aspect = w / h; camera.updateProjectionMatrix(); for (const m of fatMats) m.resolution.set(w, h); }
+  let fitCoveringFeed = () => {};
+  function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); if (FXAA) FXAA.resize(); camera.aspect = w / h; camera.updateProjectionMatrix(); for (const m of fatMats) m.resolution.set(w, h); fitCoveringFeed(); }
   addEventListener('resize', resize); resize();
 
 
@@ -6414,13 +6415,26 @@ void main(){
       for (const o of off) o.visible = true;
       scene.children.forEach((o, i) => { o.visible = vis[i]; });
     }
+    // The feed picture is 800×500. A smaller canvas used to crop that rectangle and stretch it, which widened every vehicle.
+    // Grow the drawing buffer to the feed size, copy the 800×500 corner, then restore the window size if the map is still showing.
+    function fitFeedBuffer(enlarge) {
+      const pr = renderer.getPixelRatio();
+      const cw = canvas.clientWidth || innerWidth, ch = canvas.clientHeight || innerHeight;
+      const w = enlarge ? Math.max(FEED_W, cw) : cw, h = enlarge ? Math.max(FEED_H, ch) : ch;
+      if (w && h && (canvas.width !== Math.round(w * pr) || canvas.height !== Math.round(h * pr))) {
+        renderer.setSize(w, h, false); if (FXAA) FXAA.resize();
+      }
+    }
+    function feedNeedsFullSize() { return (canvas.clientWidth || innerWidth) < FEED_W || (canvas.clientHeight || innerHeight) < FEED_H; }
+    fitCoveringFeed = () => { if (feedCovers() && feedNeedsFullSize()) fitFeedBuffer(true); };
     function renderFeeds() {
       for (const d of drones) if (d.feed && d.feed.closed) d.feed = null;
       keySlew();
       const open = drones.filter(d => d.feed);
-      if (!open.length) return;
-      const pr = renderer.getPixelRatio(), cw = canvas.width / pr, ch = canvas.height / pr;
-      const fw = Math.min(FEED_W, cw), fh = Math.min(FEED_H, ch);
+      if (!open.length) { fitFeedBuffer(false); return; }
+      const covers = feedCovers(), grew = feedNeedsFullSize();
+      if (grew) fitFeedBuffer(true);
+      const pr = renderer.getPixelRatio();
       hideForFeed(true, kept); renderer.setScissorTest(true);
       const n = Math.min(open.length, MAX_FEEDS_PER_FRAME);
       for (let j = 0; j < n; j++) {
@@ -6437,17 +6451,17 @@ void main(){
         const falling = d.state === 'falling', fu = falling ? Math.min(1, (simT() - d.fall.t0) / 12) : 0;   // how far the picture has broken up
         if (falling && Math.random() < 0.05 + 0.3 * fu) { hud(d); continue; }        // dropped frames, more as it falls
         if (tier.drop && Math.random() < tier.drop) { hud(d); continue; }          // frozen frame
-        updateCam(d, fw / fh); d.obj.visible = false;
-        renderer.setViewport(0, 0, fw, fh); renderer.setScissor(0, 0, fw, fh); renderer.render(scene, d.cam3);
+        updateCam(d, FEED_W / FEED_H); d.obj.visible = false;
+        renderer.setViewport(0, 0, FEED_W, FEED_H); renderer.setScissor(0, 0, FEED_W, FEED_H); renderer.render(scene, d.cam3);
         const sw = Math.max(80, Math.round(FEED_W * tier.res)), sh = Math.max(50, Math.round(FEED_H * tier.res));
         const ir = !!d.ir, base = ir && feedFiltersSupported ? IR_BASE + ' ' : '';
         const put = (blur, extra) => {            // the frame just rendered -> the feed, at this camera's resolution and blur
           const f = (extra || '') + (blur ? ' blur(' + blur + 'px)' : '');
           if (tier.res < 1) {
             if (small.width !== sw || small.height !== sh) { small.width = sw; small.height = sh; }
-            sctx.clearRect(0, 0, sw, sh); sctx.drawImage(canvas, 0, canvas.height - fh * pr, fw * pr, fh * pr, 0, 0, sw, sh);
+            sctx.clearRect(0, 0, sw, sh); sctx.drawImage(canvas, 0, canvas.height - FEED_H * pr, FEED_W * pr, FEED_H * pr, 0, 0, sw, sh);
             g.filter = f.trim() || 'none'; g.imageSmoothingEnabled = true; g.drawImage(small, 0, 0, sw, sh, 0, 0, FEED_W, FEED_H);
-          } else { g.filter = f.trim() || 'none'; g.drawImage(canvas, 0, canvas.height - fh * pr, fw * pr, fh * pr, 0, 0, FEED_W, FEED_H); }
+          } else { g.filter = f.trim() || 'none'; g.drawImage(canvas, 0, canvas.height - FEED_H * pr, FEED_W * pr, FEED_H * pr, 0, 0, FEED_W, FEED_H); }
           g.filter = 'none';
         };
         put(tier.blur, base);
@@ -6487,7 +6501,9 @@ void main(){
         hud(d);
       }
       rr = (rr + n) % Math.max(1, open.length);
-      renderer.setScissorTest(false); renderer.setViewport(0, 0, cw, ch); hideForFeed(false, kept);
+      renderer.setScissorTest(false); hideForFeed(false, kept);
+      if (grew && !covers) fitFeedBuffer(false);
+      renderer.setViewport(0, 0, canvas.width / pr, canvas.height / pr);
     }
     // overlay (2026-12-25): 2D chrome on the copied frame — heading tape (sensor + airframe), look-down
     // ladder, altitude + VSI, a small attitude ball, north arrow. No extra 3D; the feed already paid for the picture.
