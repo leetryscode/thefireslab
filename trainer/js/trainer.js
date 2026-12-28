@@ -3581,7 +3581,7 @@ void main(){
       }
       return out;
     }
-    const legCache = new Map();
+    const legCache = new Map(), LEG_CACHE_MAX = 2000;
     const snapOn = g => !isShip(g) && g.roads !== false;
     function leg(g, a, b, straight) {          // a, b local points -> { pts: [a ... b], road, why }; straight: this leg ignores roads
       const on = snapOn(g) && !straight, ship = isShip(g), k = (ship ? 's' : on ? 1 : 0) + '|' + Math.round(a.x) + ',' + Math.round(a.z) + '|' + Math.round(b.x) + ',' + Math.round(b.z);
@@ -3593,7 +3593,10 @@ void main(){
       const off = !pts && !ship && !dragging && why !== 'loading' ? detour({ x: a.x, z: a.z }, { x: b.x, z: b.z }) : null;
       r = { pts: pts || off || [{ x: a.x, z: a.z }, { x: b.x, z: b.z }], road: !!pts, why };
       r.cross = crossings(r);
-      if (!dragging && why !== 'loading' && (CITY.ready || !r.cross.length)) legCache.set(k, r);
+      if (!dragging && why !== 'loading' && (CITY.ready || !r.cross.length)) {
+        if (legCache.size >= LEG_CACHE_MAX) legCache.delete(legCache.keys().next().value);
+        legCache.set(k, r);
+      }
       return r;
     }
     function crossings(r) {                    // straight pieces that pass through a building: [{x0,z0,x1,z1}]
