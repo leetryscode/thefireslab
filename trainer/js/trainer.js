@@ -761,7 +761,7 @@ vec3 gradeGround(vec3 base, vec3 lit){
     const l = pts[pts.length - 1]; out.push(new THREE.Vector3(l.x, heightAt(l.x, l.z) * ex + lift, l.z));
     return out;
   }
-  function clear(g) { while (g.children.length) { const o = g.children.pop(); o.geometry && o.geometry.dispose(); } }
+  function clear(g) { while (g.children.length) { const o = g.children.pop(); o.geometry && o.geometry.dispose(); o.material && o.material.dispose(); } }
 
   function buildGrid() {                 // 1 km lines over the play area: land, sea and the open sea beyond the grid
     clear(groups.grid);
@@ -2709,13 +2709,16 @@ void main(){
     function gauss(r) { const u = Math.max(1e-9, r()), v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
 
     // ---- unit symbols: friendly frame with a filled dot (artillery) or a dot under a chevron (mortar). Not checked against APP-6.
-    function symbolTexture(t, name) {
+    const unitSymTex = {};
+    function symbolTexture(t) {
+      const k = t.angle === 'high' ? 'high' : 'low';
+      if (unitSymTex[k]) return unitSymTex[k];
       const c = document.createElement('canvas'); c.width = 384; c.height = 128; const g = c.getContext('2d');   // frame ~25 px on screen
       g.fillStyle = SYM_FILL; g.strokeStyle = SYM_EDGE; g.lineWidth = 5;
       g.fillRect(155, 10, 74, 50); g.strokeRect(155, 10, 74, 50);
       g.fillStyle = SYM_EDGE; g.beginPath(); g.arc(192, 37, 8, 0, Math.PI * 2); g.fill();
       if (t.angle === 'high') { g.lineWidth = 4; g.beginPath(); g.moveTo(192, 16); g.lineTo(192, 29); g.stroke(); g.beginPath(); g.moveTo(184, 23); g.lineTo(192, 15); g.lineTo(200, 23); g.stroke(); }
-      const tx = new THREE.CanvasTexture(c); tx.encoding = THREE.sRGBEncoding; return tx;
+      const tx = new THREE.CanvasTexture(c); tx.encoding = THREE.sRGBEncoding; return unitSymTex[k] = tx;
     }
     const unitGroup = new THREE.Group(), fxGroup = new THREE.Group(), arcGroup = new THREE.Group();
     unitGroup.name = 'fires: units'; fxGroup.name = 'fires: bursts'; arcGroup.name = 'fires: trajectories'; scene.add(unitGroup, fxGroup, arcGroup);
@@ -2781,9 +2784,10 @@ void main(){
       log('Moved ' + u.name + ' to ' + gridTxt(e, n) + (onMap(e, n) ? '' : ' (off map)')); msg(placeMsg, 'Moved.'); drawUnits();
     }
     const unitList = () => units.map(u => ({ type: u.type, cs: u.cs || undefined, e: Math.round(u.e), n: Math.round(u.n), alt: u.alt }));
+    function dropUnitSprite(u) { if (!u || !u.sprite) return; unitGroup.remove(u.sprite); u.sprite.material.dispose(); }
     // room: a student's firing units follow the host's list (friendly positions on the map)
     function setUnits(list) {
-      for (const u of units) unitGroup.remove(u.sprite); units.length = 0;
+      for (const u of units) dropUnitSprite(u); units.length = 0;
       for (const u of list || []) if (TYPES[u.type]) addUnit(u.type, u.e, u.n, u.alt, u.cs);
     }
     function drawUnits() {
@@ -2794,7 +2798,7 @@ void main(){
         const nm = document.createElement('span'); nm.className = 'un'; nm.textContent = u.name;
         const gr = document.createElement('span'); gr.className = 'ug'; gr.textContent = gridTxt(u.e, u.n) + (onMap(u.e, u.n) ? '' : '  off map'); nm.appendChild(gr);
         const mv = document.createElement('button'); mv.textContent = 'Move'; mv.addEventListener('click', () => { moving = u; placing = null; msg(placeMsg, 'Click the map, or type a grid and press Place, to move ' + u.name + '.', 'arm'); });
-        const rm = document.createElement('button'); rm.textContent = 'Remove'; rm.addEventListener('click', () => { unitGroup.remove(u.sprite); units.splice(units.indexOf(u), 1); log('Removed ' + u.name); drawUnits(); });
+        const rm = document.createElement('button'); rm.textContent = 'Remove'; rm.addEventListener('click', () => { dropUnitSprite(u); units.splice(units.indexOf(u), 1); log('Removed ' + u.name); drawUnits(); });
         row.append(nm, mv, rm); L.appendChild(row);
       }
       if (UL) for (const lp of UL.lps) {          // UAS launch points: same list, moved and removed through the UAS module
@@ -4106,7 +4110,7 @@ void main(){
           .then(gl => {
             if (VT[t].foot) { gl.scene.traverse(o => { if (o.isMesh) foot.setModel(o.geometry); }); return; }
             tmpl[t] = gl.scene;
-            for (const [, v] of view.g) for (const c of v.meshes) if (c.userData.t === t) { c.clear(); c.add(makeBody(t)); }
+            for (const [, v] of view.g) for (const c of v.meshes) if (c.userData.t === t) { charred(c, false); c.clear(); c.add(makeBody(t)); }
           })
           .catch(e => console.warn('Vehicle model failed to load; keeping boxes:', t, e))
           .finally(() => { modelActive--; pumpModels(); });
@@ -4544,7 +4548,10 @@ void main(){
     }
     function rebuildViews() {
       for (const g of groups) for (const u of g.units) { needModel(u.type); if (VT[u.type].dismount) needModel('inf'); }
-      for (const [, v] of view.g) { for (const m of v.meshes) root.remove(m); root.remove(v.sym); v.label.remove(); }
+      for (const [, v] of view.g) {
+        for (const m of v.meshes) { charred(m, false); root.remove(m); }
+        root.remove(v.sym); v.sym.material.dispose(); v.label.remove();
+      }
       view.g.clear();
       for (const g of groups) {
         const meshes = vehicles(g).map(t => { const m = makeVeh(t); m.visible = false; root.add(m); return m; });
@@ -4579,7 +4586,9 @@ void main(){
       return S;
     }
     function rebuildLines() {
-      for (const o of [...lines.children]) if (o.isLine2) dropFat(o); lines.clear(); handles.clear(); for (const h of holdTags) h.el.remove(); holdTags = [];
+      for (const o of [...lines.children]) { if (o.isLine2) dropFat(o); else if (o.material) o.material.dispose(); }
+      for (const o of handles.children) if (o.material) o.material.dispose();
+      lines.clear(); handles.clear(); for (const h of holdTags) h.el.remove(); holdTags = [];
       const foc = sel && routeView !== 'all' ? focusSet(sel) : null;
       for (const g of groups) {
         if (g.route.length < 2) continue;
@@ -5718,12 +5727,15 @@ void main(){
       tmpl[url] = gl.scene;
       for (const d of drones) if (TYPES[d.type].model === url && !d.obj.children.length) d.obj.add(body(d.type));
     }, undefined, e => console.warn('UAS model failed to load:', url, e));
+    const uasSymTex = {};
     function symTex(label, lp) {           // friendly frame: a launcher square, or a small aircraft chevron
+      const k = lp ? 'lp' : 'uav';
+      if (uasSymTex[k]) return uasSymTex[k];
       const c = document.createElement('canvas'); c.width = 384; c.height = 128; const g = c.getContext('2d');
       g.fillStyle = SYM_FILL; g.strokeStyle = SYM_EDGE; g.lineWidth = 5;
       if (lp) { g.fillRect(162, 10, 60, 50); g.strokeRect(162, 10, 60, 50); g.beginPath(); g.moveTo(172, 50); g.lineTo(192, 22); g.lineTo(212, 50); g.stroke(); }
       else { g.beginPath(); g.moveTo(192, 10); g.lineTo(222, 58); g.lineTo(192, 46); g.lineTo(162, 58); g.closePath(); g.fill(); g.stroke(); }
-      const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return t;
+      const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return uasSymTex[k] = t;
     }
     function sprite(label, lp) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: symTex(label, lp), depthTest: false, transparent: true, sizeAttenuation: false }));
@@ -6826,11 +6838,14 @@ void main(){
 
     // ---- marks: a grid, a time and the student's own note (no prediction, no truth)
     // by: who marked it in a room (callsign); from: a mark the host sent (a student redraws the host's list, no log)
-    function addMark(d, x, z, text, by, from) {
-      const mk = { id: from ? from.id : nextId++, t: from ? from.t : simT(), x, z, grid: gridAt(x, z), by: from ? from.by : (by && NET.room ? by + (d ? ' (' + d.name + ')' : '') : d ? d.name : 'Map'), note: text || '' };
+    const markTex = (() => {
       const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); g.strokeStyle = '#ffd25a'; g.lineWidth = 7;
       g.beginPath(); g.moveTo(12, 12); g.lineTo(52, 52); g.moveTo(52, 12); g.lineTo(12, 52); g.stroke();
-      mk.sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true, sizeAttenuation: false }));
+      return new THREE.CanvasTexture(c);
+    })();
+    function addMark(d, x, z, text, by, from) {
+      const mk = { id: from ? from.id : nextId++, t: from ? from.t : simT(), x, z, grid: gridAt(x, z), by: from ? from.by : (by && NET.room ? by + (d ? ' (' + d.name + ')' : '') : d ? d.name : 'Map'), note: text || '' };
+      mk.sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: markTex, depthTest: false, transparent: true, sizeAttenuation: false }));
       mk.sprite.scale.set(0.03, 0.03, 1); mk.sprite.renderOrder = 13; mk.sprite.position.set(x, gy(x, z) + 10, z); ui.add(mk.sprite);
       marks.unshift(mk); if (from) return mk;
       FIRES.log('MARK ' + mk.grid + ' (' + mk.by + ')' + (mk.note ? ': ' + mk.note : ''), { k: 'mark' }); draw(); return mk;
