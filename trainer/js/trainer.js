@@ -100,7 +100,7 @@
     if (!r.ok) throw new Error(name + ' (' + r.status + ')');
     return as === 'json' ? r.json() : as === 'blob' ? r.blob() : r.arrayBuffer();
   }
-  const [demJ, SKETCH, PHOTO] = await Promise.all([
+  let [demJ, SKETCH, PHOTO] = await Promise.all([
     load('dem.json', 'json').catch(e => { BOOT.error('terrain', e); throw e; }),
     load('ops.json', 'json').catch(e => { BOOT.error('friendly', e); throw e; }),
     load('photo.jpg', 'blob').catch(e => { BOOT.error('imagery', e); throw e; })
@@ -140,7 +140,8 @@
   // a student waits for the instructor's list
   if (!(q => q.get('role') === 'student' || q.has('join'))(new URLSearchParams(location.search))) try { const s = JSON.parse(localStorage.getItem(OPS_KEY)); if (validOps(s)) SKETCH.ops = s; } catch (e) {}
   if (!validOps(SKETCH.ops)) return BOOT.error('friendly', new Error('Invalid observer list'));
-  const demGz = Uint8Array.from(atob(demJ.data), c => c.charCodeAt(0)).buffer;
+  let demGz = Uint8Array.from(atob(demJ.data), c => c.charCodeAt(0)).buffer;
+  demJ = null;
   const OCEAN = 'rgb(19,71,106)';     // the photo's deep-water colour, for sea beyond the data
   // ---- terrain: NX x NY heights in decimetres, row 0 = north, -1 = no data (sea)
   const NX = 1200, NY = 1000, CELL = 10, W = 615000, NTOP = 2360000;
@@ -153,6 +154,7 @@
   // some servers unzip a .gz on the way out and some don't: unpack only if the bytes are still gzip (1f 8b)
   const gz = new Uint8Array(demGz, 0, 2), packed = gz[0] === 0x1f && gz[1] === 0x8b;
   const buf = packed ? await new Response(new Blob([demGz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer() : demGz;
+  demGz = null;
   const dm = new Int16Array(buf);
   if (dm.length !== NX * NY) return BOOT.error('terrain', new Error('Incorrect terrain grid size'));
   BOOT.done('terrain');
@@ -181,7 +183,8 @@
   //      TRIM_BAND: width of the change; TRIM_NOISE: how ragged the line is (+- m).
   const TRIM_IN = 120, TRIM_BAND = 650, TRIM_NOISE = 320, BORDER_BAND = 1200;
   let trimNoise = null;               // the trim's ragged-edge noise, reused by the haze
-  const EDGE = new Float32Array(NX * NY).fill(1), HG = new Float32Array(NX * NY), LAND0 = new Uint8Array(NX * NY), BORDER = new Float32Array(NX * NY).fill(1);   // LAND0: land cells
+  const EDGE = new Float32Array(NX * NY).fill(1), HG = new Float32Array(NX * NY);
+  let LAND0 = new Uint8Array(NX * NY), BORDER = new Float32Array(NX * NY).fill(1);   // LAND0: land cells (released after hazeTex)
   {
     const hash = (i, j) => { let h = Math.imul(i, 374761393) + Math.imul(j, 668265263) | 0; h = Math.imul(h ^ h >>> 13, 1274126177); return ((h ^ h >>> 16) >>> 0) / 4294967296; };
     const vn = (x, z) => { const i = Math.floor(x), j = Math.floor(z), fx = x - i, fz = z - j, u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz);
@@ -390,7 +393,7 @@ void main(){
   const photoURL = URL.createObjectURL(PHOTO);
   try { tex = await new THREE.TextureLoader().loadAsync(photoURL); }
   catch (e) { return BOOT.error('imagery', e); }
-  finally { URL.revokeObjectURL(photoURL); }
+  finally { URL.revokeObjectURL(photoURL); PHOTO = null; }
   BOOT.done('imagery');
   tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); tex.encoding = THREE.sRGBEncoding;
   const photoMat = new THREE.MeshLambertMaterial({ map: tex, vertexColors: true });
@@ -463,6 +466,7 @@ vec3 waterShade(vec3 base, vec3 P, float foam){
     const b = document.createElement('canvas'); b.width = NX; b.height = NY; const bg = b.getContext('2d');
     bg.filter = 'blur(2.5px)'; bg.drawImage(c, 0, 0);
     const A = ag.getImageData(0, 0, NX, NY).data, Bd = bg.getImageData(0, 0, NX, NY).data, out = g.createImageData(NX, NY), o = out.data;
+    a.width = a.height = 0; b.width = b.height = 0;
     for (let i = 0; i < NX * NY; i++) {
       const w = A[i * 4], wb = Bd[i * 4] / 255;
       o[i * 4] = w; o[i * 4 + 1] = d[i * 4] ? Math.round(255 * Math.max(0, 1 - Math.abs(wb - 0.62) / 0.3)) : 0; o[i * 4 + 2] = 0; o[i * 4 + 3] = 255;
@@ -484,6 +488,7 @@ vec3 waterShade(vec3 base, vec3 P, float foam){
     g.putImageData(img, 0, 0);
     const b = document.createElement('canvas'); b.width = NX; b.height = NY; const bg = b.getContext('2d');
     bg.fillStyle = '#000'; bg.fillRect(0, 0, NX, NY); bg.filter = 'blur(' + HAZE_SEA + 'px)'; bg.drawImage(c, 0, 0);
+    c.width = c.height = 0;
     const B = bg.getImageData(0, 0, NX, NY), bd = B.data;
     for (let r = 0; r < NY; r++) for (let col = 0; col < NX; col++) {
       const i = r * NX + col, x = col * CELL - (NX - 1) * CELL / 2, z = r * CELL - (NY - 1) * CELL / 2;
@@ -499,6 +504,7 @@ vec3 waterShade(vec3 base, vec3 P, float foam){
     bg.putImageData(B, 0, 0);
     const t = new THREE.CanvasTexture(b); t.minFilter = THREE.LinearFilter; return t;
   })();
+  LAND0 = BORDER = trimNoise = null;
   const HAZE = { map: { value: hazeTex }, col: { value: new THREE.Color(HORIZON).convertSRGBToLinear().multiplyScalar(0.92) }, shade: { value: new THREE.Color(OCEAN).convertSRGBToLinear().multiplyScalar(1.05) } };   // shade: the open sea's lit base colour window.__haze = HAZE;
   const HAZE_GLSL = `
 uniform sampler2D hazeMap; uniform vec3 uHazeCol; uniform vec3 uShadeCol;
@@ -549,6 +555,7 @@ vec3 gradeGround(vec3 base, vec3 lit){
     f.fillStyle = '#000'; f.fillRect(0, 0, w, h); f.fillStyle = '#fff'; f.beginPath();
     IMG.forEach(([u, v], i) => f[i ? 'lineTo' : 'moveTo'](u / 4096 * w, v / 3412 * h)); f.closePath(); f.fill();
     const inFp = f.getImageData(0, 0, w, h).data, d = px.data;
+    fp.width = fp.height = 0;
     for (let i = 0; i < d.length; i += 4) {
       const fill = Math.abs(d[i] - 19) + Math.abs(d[i + 1] - 71) + Math.abs(d[i + 2] - 106) < 24;
       const v = !fill && inFp[i] > 127 ? 255 : 0; d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
@@ -557,6 +564,7 @@ vec3 gradeGround(vec3 base, vec3 lit){
     // shrink, then blur: the fade runs ~300 m and ends inside the real photo
     const c = document.createElement('canvas'); c.width = w; c.height = h; const k = c.getContext('2d');
     k.fillStyle = '#000'; k.fillRect(0, 0, w, h); k.filter = 'blur(12px)'; k.drawImage(a, 0, 0);   // ~300 m since the TRIM: the land now ends near the photo's edge
+    a.width = a.height = 0;
     const b = k.getImageData(0, 0, w, h), bd = b.data;   // keep only the inner part of the blurred edge
     for (let i = 0; i < bd.length; i += 4) { const v = Math.max(0, Math.min(255, (bd[i] - 128) * 2)); bd[i] = bd[i + 1] = bd[i + 2] = v; }
     k.putImageData(b, 0, 0);
@@ -1622,6 +1630,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       const mask = document.createElement('canvas'); mask.width = sw; mask.height = shh;
       const ctx = mask.getContext('2d');
       ctx.drawImage(bake, 0, 0);
+      bake.removeAttribute('src');
       const pixels = ctx.getImageData(0, 0, sw, shh), data = pixels.data;
       const WP = (NX - 1) * CELL, HP = (NY - 1) * CELL;
       for (let y = 0; y < shh; y++) for (let x = 0; x < sw; x++) {
@@ -1851,6 +1860,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       surface.then(installGround).catch(e => console.warn('Ground paint unavailable', e));
       const t0 = performance.now();
       [OB, OT] = await Promise.all([grid(d.ob), grid(d.ot)]);
+      d.ob = d.ot = '';
       // A slow optional asset must not hold up the city or observer visibility.
       const paint = await paintWithinBudget();
       { // trimmed edge (TRIM): drop buildings and trees out in the false land, where they would stand bright in the shadow
