@@ -1,53 +1,91 @@
-/* Kill Chain Simulator (renamed from FiST Trainer 2026-11-13; storage keys and the scenario format keep "fist") — instructor view: terrain, OPs and viewshed, fires, OPFOR editor, banner and panels.
+/* Kill Chain Sandbox (formerly FiST Trainer; storage keys and the scenario format keep "fist") — instructor view: terrain, OPs and viewshed, fires, OPFOR editor, banner and panels.
    The Fires Lab, Catherine Lake Creations LLC. Data comes from data/ through load(). */
 (async function () {
-  // ---- BOOT screen (Lee, 2026-11-15): covers the page until it is ready to use. Before, the scene showed as soon as the
-  //      terrain was up, then stuttered while buildings, streets and shaders came in (streets visibly late, input finicky).
-  //      Lines type out one at a time; each real step ends in OK when its work is done (done(key)), WEATHER is set dressing.
-  //      'warm': a few smooth frames after everything is in the scene, so the first-draw shader compile happens under cover.
-  //      A safety timer lets the page through after BOOT_MAX ms whatever is still loading. Welcome screen sits above it.
+  // BOOT: completion comes from the builders, never a deadline. Keep the
+  // welcome menu usable during loading, but lock the exercise underneath.
   const BOOT = (() => {
-    const box = document.getElementById('loading'), log = document.getElementById('bt-log'), BOOT_MAX = 25000;
-    const STEPS = [['terrain', 'Loading terrain'], ['imagery', 'Loading imagery'], ['city', 'Building city'], ['roads', 'Laying streets'],
-      ['friendly', 'Loading friendlies'], ['weather', 'Loading weather', 700], ['warm', 'Warming up sensors']];
-    const W = 30, quick = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const done = new Set(), waits = new Map(), after = [];
-    let frames = 0, finished = false, failed = false;
-    const sleep = ms => new Promise(r => setTimeout(r, ms));
-    const until = k => done.has(k) ? Promise.resolve() : new Promise(r => waits.set(k, r));
-    const times = {};       // ms since page start that each step finished (debug: window.__boot.times)
-    function mark(k) { if (done.has(k)) return; done.add(k); times[k] = Math.round(performance.now()); const r = waits.get(k); if (r) { waits.delete(k); r(); }
-      if (document.hidden && done.has('city') && done.has('roads') && done.has('friendly')) mark('warm'); }   // a background tab draws no frames to wait for
-    async function type(el, text) {
-      if (quick || document.hidden) { el.textContent += text; return; }
-      for (const ch of text) { if (failed) return; el.textContent += ch; await sleep(14); }
+    const box = document.getElementById('loading'), log = document.getElementById('bt-log');
+    const status = document.getElementById('bt-status'), retry = document.getElementById('bt-retry');
+    const welcome = document.getElementById('welcome');
+    const steps = { terrain: 'Terrain', imagery: 'Imagery', city: 'City and sight lines',
+      roads: 'Street network', friendly: 'Friendly positions', warm: 'First frames' };
+    const rows = {}, times = {}, after = [];
+    // Defer large model downloads with stand-ins. Aircraft and boats without
+    // placeholders still load immediately.
+    let startModels, paintDeadline = 0;
+    const mapReady = new Promise(resolve => { startModels = resolve; });
+    let finished = false, failed = false, slow = false, frames = 0, smooth = 0;
+    const locked = [...document.body.children].filter(el =>
+      el !== box && el !== welcome && el.tagName !== 'SCRIPT' && !el.inert);
+    for (const el of locked) el.inert = true;
+    // Let form controls receive keys, then stop the window shortcuts below.
+    const blockShortcut = e => e.stopImmediatePropagation();
+    addEventListener('keydown', blockShortcut);
+    retry.addEventListener('click', () => location.reload());
+    log.replaceChildren();
+    for (const [key, label] of Object.entries(steps)) {
+      const row = document.createElement('div'), state = document.createElement('b');
+      row.append('> ' + label.toUpperCase(), state); log.append(row); rows[key] = state;
     }
-    (async () => {
-      log.textContent = '';
-      for (const [k, label, fake] of STEPS) {
-        if (failed) return;
-        const row = document.createElement('div'), txt = document.createElement('span'), cur = document.createElement('span');
-        cur.className = 'bt-cur'; row.append(txt, cur); log.appendChild(row);
-        await type(txt, '> ' + label.toUpperCase() + ' ');
-        if (fake) setTimeout(() => mark(k), fake);
-        await type(txt, '.'.repeat(Math.max(3, W - label.length - 3)));
-        await until(k); if (failed) return;
-        cur.remove(); const ok = document.createElement('b'); ok.className = 'ok'; ok.textContent = ' OK'; row.appendChild(ok);
+    function progress() {
+      const waiting = Object.keys(steps).filter(k => !(k in times));
+      for (const k of waiting) {
+        const next = k === waiting[0];
+        rows[k].className = next ? 'bt-cur' : '';
+        rows[k].textContent = next ? '' : '—';
       }
-      const row = document.createElement('div'); row.className = 'bt-ready'; log.appendChild(row);
-      await type(row, '> READY'); await sleep(quick ? 0 : 400);
-      finished = true; times.shown = Math.round(performance.now()); box.classList.add('out'); for (const f of after) f();
-      setTimeout(() => { box.hidden = true; }, 600);
-    })();
-    setTimeout(() => { for (const [k] of STEPS) mark(k); }, BOOT_MAX);
+      if (!waiting.length) { status.textContent = '> READY'; return; }
+      const pending = steps[waiting[0]].toLowerCase();
+      status.textContent = slow ? `Still waiting for ${pending}. You can keep waiting or retry if your connection dropped.`
+        : `Preparing ${pending}…`;
+    }
+    progress();
+    const notice = setTimeout(() => {
+      slow = true; progress(); retry.hidden = false;
+    }, 15000);
+    function mark(k) {
+      if (finished || failed || k in times) return;
+      times[k] = Math.round(performance.now());
+      rows[k].className = 'ok'; rows[k].textContent = 'OK'; progress();
+      if ((k === 'city' && 'roads' in times) || (k === 'roads' && 'city' in times)) startModels();
+    }
+    function fail(message, key) {
+      if (finished || failed) return;
+      failed = true; clearTimeout(notice);
+      for (const row of Object.values(rows)) if (row.classList.contains('bt-cur')) {
+        row.className = ''; row.textContent = '—';
+      }
+      if (key) { rows[key].className = 'failed'; rows[key].textContent = 'FAILED'; }
+      box.classList.add('failed'); welcome.inert = true;
+      status.textContent = message;
+      retry.hidden = false; retry.focus();
+    }
     return {
-      done: mark, times,
+      done: mark, times, mapReady,
+      // Only cover an in-progress local decode, never wait for the optional
+      // download. The cap can skip paint, never the map or first renders.
+      decodingGround(active) { paintDeadline = active ? performance.now() + 1500 : 0; },
       after(f) { if (finished) f(); else after.push(f); },
-      frame(ms) {           // from the render loop: once the city, streets and friendlies are in, wait for 4 smooth frames
-        if (done.has('warm') || !done.has('city') || !done.has('roads') || !done.has('friendly')) return;
-        frames = ms < 70 ? frames + 1 : 0; if (frames >= 4 || document.hidden) mark('warm');
+      frame(ms) {
+        if (finished || failed || document.hidden || !('city' in times) || !('roads' in times) || !('friendly' in times)) return;
+        if (renderer.getContext().isContextLost()) return fail('Graphics were interrupted during startup. Retry loading.', 'warm');
+        if (performance.now() < paintDeadline) { smooth = frames = 0; return; }
+        // Prefer four stable frames, but don't strand a slow GPU forever.
+        // Even the fallback requires twelve real renders after setup.
+        smooth = ms < 70 ? smooth + 1 : 0;
+        if (++frames < 12 && smooth < 4) return;
+        mark('warm'); finished = true; clearTimeout(notice);
+        times.shown = Math.round(performance.now()); retry.hidden = true;
+        removeEventListener('keydown', blockShortcut);
+        for (const el of locked) el.inert = false;
+        box.classList.add('out'); setTimeout(() => { box.hidden = true; }, 600);
+        for (const f of after) f();
       },
-      fail(msg) { failed = true; box.hidden = false; box.classList.remove('out'); log.textContent = msg; }
+      fail,
+      error(key, err) {
+        console.error('Startup failed:', key, err);
+        fail(`${steps[key]} could not load. Check your connection and retry.`, key);
+      }
     };
   })();
   window.__boot = BOOT;
@@ -60,15 +98,22 @@
     // (2026-11-16: a stale pre-simplification city.json put the Beach camera on the ground).
     const r = await fetch(DATA_DIR + name, { cache: 'no-cache' });
     if (!r.ok) throw new Error(name + ' (' + r.status + ')');
-    return as === 'json' ? r.json() : as === 'url' ? URL.createObjectURL(await r.blob()) : r.arrayBuffer();
+    return as === 'json' ? r.json() : as === 'blob' ? r.blob() : r.arrayBuffer();
   }
-  const [demJ, SKETCH, PHOTO] = await Promise.all([load('dem.json', 'json'), load('ops.json', 'json'), load('photo.jpg', 'url')]);
+  const [demJ, SKETCH, PHOTO] = await Promise.all([
+    load('dem.json', 'json').catch(e => { BOOT.error('terrain', e); throw e; }),
+    load('ops.json', 'json').catch(e => { BOOT.error('friendly', e); throw e; }),
+    load('photo.jpg', 'blob').catch(e => { BOOT.error('imagery', e); throw e; })
+  ]);
   // Friendly positions ride with the scenario (Lee, 2026-11-15): the working scenario's list when it has one, else
   // data/ops.json. Each: { name, note, e, n, h, kind, look } — kind 'camera' is a fixed pan/zoom camera instead of an
   // observer; look (optional) is the direction the view starts in, mils grid (else the centre of the battlespace).
   const OPS_KEY = 'fist-trainer-ops-v1';
   const STORE = { opfor: 'fist-trainer-opfor-v2', units: 'fist-trainer-units-v1', lps: 'fist-trainer-lps-v1', name: 'fist-trainer-scenario-name-v1' };
   const validOps = a => Array.isArray(a) && a.every(o => o && typeof o.name === 'string' && isFinite(o.e) && isFinite(o.n));
+  const validLP = l => l && typeof l.fam === 'string' && Number.isFinite(l.e) && Number.isFinite(l.n)
+    && (l.name == null || typeof l.name === 'string');
+  const validLPs = a => Array.isArray(a) && a.every(validLP);
   let setOps = () => {};                // replaced once the OP list and viewshed menu exist
   // A browser with nothing saved yet starts on Amphibious Assault, 10 Nov. A saved scenario stays: it lives in
   // localStorage and is restored on later visits. Joining never writes localStorage.
@@ -81,7 +126,7 @@
     if (!joining && !saved) {
       try {
         const s = await load(DEFAULT_SCENARIO, 'json');
-        if (s && s.format === 'fist-scenario' && s.opfor && Array.isArray(s.opfor.groups) && Array.isArray(s.units) && Array.isArray(s.lps)) {
+        if (s && s.format === 'fist-scenario' && s.opfor && Array.isArray(s.opfor.groups) && Array.isArray(s.units) && validLPs(s.lps)) {
           localStorage.setItem(STORE.opfor, JSON.stringify(s.opfor));
           localStorage.setItem(STORE.units, JSON.stringify(s.units));
           localStorage.setItem(STORE.lps, JSON.stringify(s.lps));
@@ -94,6 +139,7 @@
   }
   // a student waits for the instructor's list
   if (!(q => q.get('role') === 'student' || q.has('join'))(new URLSearchParams(location.search))) try { const s = JSON.parse(localStorage.getItem(OPS_KEY)); if (validOps(s)) SKETCH.ops = s; } catch (e) {}
+  if (!validOps(SKETCH.ops)) return BOOT.error('friendly', new Error('Invalid observer list'));
   const demGz = Uint8Array.from(atob(demJ.data), c => c.charCodeAt(0)).buffer;
   const OCEAN = 'rgb(19,71,106)';     // the photo's deep-water colour, for sea beyond the data
   // ---- terrain: NX x NY heights in decimetres, row 0 = north, -1 = no data (sea)
@@ -107,7 +153,9 @@
   // some servers unzip a .gz on the way out and some don't: unpack only if the bytes are still gzip (1f 8b)
   const gz = new Uint8Array(demGz, 0, 2), packed = gz[0] === 0x1f && gz[1] === 0x8b;
   const buf = packed ? await new Response(new Blob([demGz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer() : demGz;
-  const dm = new Int16Array(buf); BOOT.done('terrain');
+  const dm = new Int16Array(buf);
+  if (dm.length !== NX * NY) return BOOT.error('terrain', new Error('Incorrect terrain grid size'));
+  BOOT.done('terrain');
   const H = new Float32Array(NX * NY);
   for (let i = 0; i < NX * NY; i++) H[i] = dm[i] < 0 ? 0 : dm[i] / 10;
   // Clip the terrain to the NAIP imagery footprint (outside it the photo is only a painted relief fill, and the
@@ -201,7 +249,7 @@
   })();
   function NET_CODE(s) { return (s || '').toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 16) || null; }
   function NET_CS(s) { return (s || '').trim().toUpperCase().replace(/\s+/g, ' ').slice(0, 20); }
-  // ---- welcome screen (2026-11-13). A plain /trainer/ opens it: Start Simulation (solo, as before), Host Live Session (solo
+  // ---- welcome screen (2026-11-13). A plain /trainer/ opens it: Start Sandbox (solo, as before), Host Live Session (solo
   //      plus a session code: SESSION.hostSession near the end) or Join Live Session (code + callsign, then the page reloads as
   //      ?join=CODE&cs=CALLSIGN). A student link ?join=CODE without &cs asks only for the callsign. It shows at once, before
   //      the terrain loads; a choice that needs the trainer (host, join) waits in `act` until SESSION calls ready().
@@ -338,7 +386,12 @@ void main(){
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   const reliefMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const tex = await new THREE.TextureLoader().loadAsync(PHOTO); BOOT.done('imagery');
+  let tex;
+  const photoURL = URL.createObjectURL(PHOTO);
+  try { tex = await new THREE.TextureLoader().loadAsync(photoURL); }
+  catch (e) { return BOOT.error('imagery', e); }
+  finally { URL.revokeObjectURL(photoURL); }
+  BOOT.done('imagery');
   tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); tex.encoding = THREE.sRGBEncoding;
   const photoMat = new THREE.MeshLambertMaterial({ map: tex, vertexColors: true });
   // ---- WATER: one shader function used by the ground (where the elevation data says sea, harbour or canal) and the
@@ -510,21 +563,25 @@ vec3 gradeGround(vec3 base, vec3 lit){
     return new THREE.CanvasTexture(c);
   })();
   photoMat.extensions = { derivatives: true };
-  // Hybrid ground: in built-up blocks the photo (leaning walls, frozen shadows, blur) fades to plain pavement and the
-  // map roads are drawn on top; open ground keeps the photo. URBAN.map is a quarter-size mask made by CITY.
+  // Hybrid uses the same terrain and map slot as Photo. The quarter-size
+  // mask retains the old pavement mix as a fallback while paint loads.
   const URBAN = { map: { value: new THREE.DataTexture(new Uint8Array(4), 1, 1) }, on: { value: 1 },
-    shade: { value: new THREE.Vector2(0.72, 0.32) } };
+    pavement: { value: 1 }, shade: { value: new THREE.Vector2(0.72, 0.32) } };
+  URBAN.map.value.needsUpdate = true;
   photoMat.onBeforeCompile = sh => {
     sh.uniforms.fadeMap = { value: fadeTex }; sh.uniforms.waterMap = { value: waterTex }; waterUniforms(sh);
     sh.uniforms.urbanMap = URBAN.map; sh.uniforms.urbanOn = URBAN.on; sh.uniforms.shadeStrength = URBAN.shade;
+    sh.uniforms.pavementMix = URBAN.pavement;
     sh.vertexShader = 'varying vec3 vWW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vWW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = 'uniform sampler2D fadeMap;\nuniform sampler2D waterMap;\nuniform sampler2D urbanMap;\nuniform float urbanOn;\nuniform vec2 shadeStrength;\nvarying vec3 vWW;\n' + GRADE_GLSL + WATER_GLSL + HAZE_GLSL + sh.fragmentShader.replace('void main() {', WATER_MAIN).replace('#include <color_fragment>',
+    sh.fragmentShader = 'uniform sampler2D fadeMap;\nuniform sampler2D waterMap;\nuniform sampler2D urbanMap;\nuniform float urbanOn, pavementMix;\nuniform vec2 shadeStrength;\nvarying vec3 vWW;\n' + GRADE_GLSL + WATER_GLSL + HAZE_GLSL + sh.fragmentShader.replace('void main() {', WATER_MAIN).replace('#include <color_fragment>',
       '#ifdef USE_COLOR\n  diffuseColor.rgb = mix(vColor, diffuseColor.rgb, texture2D(fadeMap, vUv).r);\n#endif\n' +
       `  {
         vec3 urban = texture2D(urbanMap, vUv).rgb * urbanOn;
-        float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-        vec3 pavement = mix(vec3(0.265, 0.255, 0.232), vec3(lum), 0.27);
-        diffuseColor.rgb = mix(diffuseColor.rgb, pavement, urban.r * 0.86);
+        if (pavementMix > 0.0) {
+          float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+          vec3 pavement = mix(vec3(0.265, 0.255, 0.232), vec3(lum), 0.27);
+          diffuseColor.rgb = mix(diffuseColor.rgb, pavement, urban.r * 0.86);
+        }
         diffuseColor.rgb *= 1.0 - vec3(1.0, 0.94, 0.83) * min(0.66, dot(urban.gb, shadeStrength));
       }`)
       .replace('gl_FragColor = vec4( outgoingLight, diffuseColor.a );', 'outgoingLight = gradeGround(diffuseColor.rgb, outgoingLight);\n  { vec4 wm = texture2D(waterMap, vUv); if (wm.r > 0.004) outgoingLight = mix(outgoingLight, waterShade(outgoingLight, vWW, wm.g), wm.r); }\n  outgoingLight = hazeOver(shadeOver(outgoingLight, vWW), vWW);\n  gl_FragColor = vec4( outgoingLight, diffuseColor.a );');   // r128 has no output_fragment chunk
@@ -1115,6 +1172,9 @@ vec3 gradeGround(vec3 base, vec3 lit){
           Math.abs(n) >= 3 && Math.abs(n) <= 500 && Math.abs(Math.hypot(a - x, b - z) - 27 * Math.abs(n)) < 2)) {
       throw new Error('Unexpected street paint format');
     }
+    if (!valid(data.landmarks, 4, r => coord(r[2]) && ['iolani', 'hale', 'royal', 'convention'].includes(r[3]))) {
+      data.landmarks = []; // older exports still have usable crossings and parking
+    }
     return data;
   }).catch(e => { console.warn('Using unmarked streets:', e.message); return null; });
   const paintWithinBudget = () => Promise.race([streetPaint, new Promise(resolve => setTimeout(resolve, 200, null))]);
@@ -1137,6 +1197,7 @@ vec3 gradeGround(vec3 base, vec3 lit){
     async function grid(b64) {
       const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
       const raw = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+      if (raw.byteLength !== NX * NY * 2) throw new Error('Incorrect visibility grid size');
       const a = new Int16Array(raw), out = new Float32Array(a.length);
       for (let i = 0; i < a.length; i++) out[i] = a[i] / 10;
       return out;
@@ -1188,6 +1249,15 @@ vec3 gradeGround(vec3 base, vec3 lit){
     }
     function buildBuildings(B, paint) {
       const mapped = new Map((paint?.facades || []).map(([x, z, h, type]) => [x + ',' + z + ',' + h, type === 'deck' ? GARAGE : SHED]));
+      // Fit existing facade and roof profiles to named lidar parts at load
+      // time. Bay spacing and apparent floor heights affect only wall UVs.
+      const schemes = {
+        iolani: { wall: [244, 222, 186], roof: [94, 103, 105], style: LANAI, spacing: 43, storey: 61, finish: 3 },
+        hale: { wall: [239, 211, 171], roof: [153, 97, 73], style: RENDER, spacing: 39, storey: 47, finish: 3 },
+        royal: { wall: [252, 179, 173], roof: [173, 117, 103], style: RENDER, spacing: 32, storey: 36, finish: 3 },
+        convention: { wall: [178, 203, 201], roof: [189, 201, 196], style: BANK, spacing: 49, storey: 58, finish: 2 },
+      };
+      const named = new Map((paint?.landmarks || []).map(([x, z, h, name]) => [x + ',' + z + ',' + h, schemes[name]]));
       // bucket parts by 1 km square (of the first vertex) -> one mesh each
       const sq = new Map();
       for (const b of B) {
@@ -1210,10 +1280,20 @@ vec3 gradeGround(vec3 base, vec3 lit){
             const key = bx + ',' + bz; if (!idx.has(key)) idx.set(key, []); idx.get(key).push(k);
           }
         const span = Math.max(x1 - x0, z1 - z0) / 10, height = (b[1] - b[0]) / 10;
-        const style = mapped.get(b[3][0] + ',' + b[3][1] + ',' + b[1]) ||
-          facade((x0 + x1) / 20, (z0 + z1) / 20, height, span);
-        const home = style === RENDER && height < 10 && span < 27 && span > 6;
-        sq.get(key).push({ rings, base, top, rgb: b[2] & 0xffffff, style, home, footprint: P[k] });
+        const anchor = b[3][0] + ',' + b[3][1] + ',' + b[1];
+        const scheme = named.get(anchor);
+        const style = scheme ? scheme.style : mapped.get(anchor) || facade((x0 + x1) / 20, (z0 + z1) / 20, height, span);
+        const home = !scheme && style === RENDER && height < 10 && span < 27 && span > 6;
+        const part = { rings, base, top, rgb: b[2] & 0xffffff, style, home, footprint: P[k] };
+        if (scheme) part.scheme = scheme;
+        // Blaisdell Arena: the lidar resolves the lower arcade, upper drum
+        // and centre cap as separate parts. Reuse them, including their holes.
+        if (Math.abs((x0 + x1) / 20 + 1857) < 3 && Math.abs((z0 + z1) / 20 + 667) < 3) {
+          if (span > 100 && span < 110) part.arena = 'arcade';
+          else if (span > 80 && span < 90) part.arena = 'drum';
+          else if (span > 14 && span < 18 && height > 25) part.arena = 'cap';
+        }
+        sq.get(key).push(part);
       }
       // The upper 3 bits of the positive Int16 height carry style (409.5 m available).
       // Roofs up to 40 m: the NAIP photo draped on top (lit like the ground, so they match it);
@@ -1348,6 +1428,8 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       const FAC_TALL = [[238, 233, 218], [225, 229, 226], [223, 204, 183], [206, 215, 220], [230, 218, 203]];
       const OFFICE = [[170, 192, 199], [150, 175, 186], [211, 212, 206], [185, 200, 203]];
       const bayWidths = [34, 39, 46, 54];   // decimetres, ordinary lanai blocks
+      const arenaWall = { arcade: [233, 219, 189], drum: [125, 147, 147], cap: [140, 148, 143] };
+      const arenaRoof = { arcade: [165, 160, 143], drum: [203, 201, 188], cap: [156, 156, 146] };
       const signature = { [CAPITOL]: [237, 220, 190], [BANK]: [226, 211, 182], [RAINBOW]: [248, 244, 229] };
       for (const [key, list] of sq) {
         const [kx, kz] = key.split(',').map(Number), ox = kx * 10000, oz = kz * 10000;   // mesh origin, dm
@@ -1369,8 +1451,11 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
           const wh = Math.imul((b.rgb ^ (yb * 31) ^ (yt * 7919) ^ (b.rings[0].length * 104729)) >>> 0, 2246822519) >>> 0;
           const lanai = b.style === LANAI, bayWidth = bayWidths[wh >>> 30];
           const FAC = b.home ? HOMES : b.style === GLASS ? OFFICE : hh > 300 ? FAC_TALL : FAC_LOW;
-          const fc = signature[b.style] || FAC[wh % FAC.length], fl = 0.92 + ((wh >> 10) & 63) / 63 * 0.16;
-          const wr = (fc[0] * 0.75 + R * 0.25) * fl, wg = (fc[1] * 0.75 + G * 0.25) * fl, wb = (fc[2] * 0.75 + Bl * 0.25) * fl;
+          const scheme = b.scheme;
+          const fc = scheme?.wall || arenaWall[b.arena] || signature[b.style] || FAC[wh % FAC.length];
+          const fl = 0.92 + ((wh >> 10) & 63) / 63 * 0.16, tint = scheme ? 0.08 : 0.25;
+          const wr = (fc[0] * (1-tint) + R * tint) * fl, wg = (fc[1] * (1-tint) + G * tint) * fl, wb = (fc[2] * (1-tint) + Bl * tint) * fl;
+          const facadeH = scheme ? 13 + Math.round(Math.max(1, Math.round(hh / scheme.storey)) * (b.style === BANK ? 38.5 : 31.5)) : hh;
           let longest = 0, east = 1, south = 0;
           for (const r of b.rings) {
             const n = r.length / 2; let u = 0;
@@ -1387,7 +1472,18 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
               u += Math.round(len);
               // Fit whole bays between corners. Short returns become solid
               // piers or punched windows instead of sliced balcony grids.
-              if (lanai || b.style === RAINBOW) {
+              if (scheme) {
+                const bay = lanai ? 42 : b.style === BANK ? 35 : 29;
+                profile = len < 20 ? 0 : b.style * 4096 + facadeH;
+                u0 = 0; u1 = bay * Math.max(1, Math.round(len / scheme.spacing));
+              } else if (b.arena) {
+                // Use the existing colonnade and glass profiles with whole
+                // structural bays on each facet, not rows of hotel windows.
+                const lower = b.arena === 'arcade';
+                profile = b.arena === 'cap' ? 0 : (lower ? CAPITOL : BANK) * 4096 + hh;
+                const bay = lower ? 64 : 35;
+                u0 = 0; u1 = bay * Math.max(1, Math.round(len / (lower ? 52 : 30)));
+              } else if (lanai || b.style === RAINBOW) {
                 const end = b.style === RAINBOW ? Math.abs(dz) > Math.abs(dx)
                   : len < Math.min(210, Math.max(b.footprint.x1 - b.footprint.x0, b.footprint.z1 - b.footprint.z0) * 0.46);
                 if (end || len < 32) {
@@ -1397,7 +1493,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
                   u0 = 0; u1 = 42 * Math.max(1, Math.round(len / (lanai ? bayWidth : 42)));
                 }
               }
-              for (const [x, y, z, uu, hy] of [[ax, yb, az, u0, 0], [bx, yb, bz, u1, 0], [bx, yt, bz, u1, hh], [ax, yt, az, u0, hh]]) {
+              for (const [x, y, z, uu, hy] of [[ax, yb, az, u0, 0], [bx, yb, bz, u1, 0], [bx, yt, bz, u1, facadeH], [ax, yt, az, u0, facadeH]]) {
                 pos[v * 3] = x; pos[v * 3 + 1] = y; pos[v * 3 + 2] = z; colr.set(c, v * 3);
                 fac[v * 3] = uu; fac[v * 3 + 1] = hy; fac[v * 3 + 2] = profile; v++;
               }
@@ -1418,12 +1514,13 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
             const v = ((c * 0.65 + gr * 0.35) * 1.12 + 10) * vb;
             return Math.max(0, Math.min(232, v > 178 ? 178 + (v - 178) * 0.46 : v));
           };
-          const rc = b.style === GARAGE ? [49, 49, 46] : [lin(tone(R + warm * 14)), lin(tone(G)), lin(tone(Bl - warm * 14))];
+          const rc = scheme ? scheme.roof.map(v => lin(v * (.76 + vb * .24))) :
+            b.style === GARAGE ? [49, 49, 46] : [lin(tone(R + warm * 14)), lin(tone(G)), lin(tone(Bl - warm * 14))];
           const box = b.footprint;
           const cx = box ? (box.x0 + box.x1) / 2 : ox, cz = box ? (box.z0 + box.z1) / 2 : oz;
           // Each 4096 m UV band is one roof finish. Keep equipment away from edges,
           // holes, low roofs and special landmarks. Bridge decks have no footprint.
-          let finish = b.style === GARAGE ? 1 : b.style === SHED ? 2 : b.home ? 3 : 0;
+          let finish = scheme ? scheme.finish : b.style === GARAGE ? 1 : b.style === SHED ? 2 : b.home ? 3 : 0;
           if (!LITE && box && !finish && b.style <= GLASS && hh > 125 && b.rings.length === 1 &&
               longest > 160 && inRing(b.rings[0], cx, cz) && !(wh & 1)) {
             const clear = all.every((p, i) => {
@@ -1439,7 +1536,14 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
             const dx = (p.x - cx) / 10, dz = (p.y - cz) / 10;
             A.uv[A.v * 2] = finish * 4096 + dx * east + dz * south;
             A.uv[A.v * 2 + 1] = dz * east - dx * south;
-            A.col.set(rc, A.v * 3); A.v++;
+            if (b.arena) {
+              // Bake a soft directional roll across the annular roof using
+              // its existing inner and outer vertices. Preserve Photo UVs.
+              const roll = b.arena === 'drum'
+                ? 1.06 - Math.hypot(dx, dz) * 0.002 - (dx * .86 + dz * .51) * 0.0024 : 1;
+              A.col.set(arenaRoof[b.arena].map(v => lin(v * roll)), A.v * 3);
+            } else A.col.set(rc, A.v * 3);
+            A.v++;
           }
           for (const t of tris) { A.ind.set([s0 + t[0], s0 + t[2], s0 + t[1]], A.q); A.q += 3; }
         }
@@ -1472,93 +1576,80 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
         }
       }
     }
-    // The ground photo still shows every roof, so with 3D buildings each roof appears twice and the eye can't tell
-    // roof from ground. Paint the footprints out of the ground copy (filled from the surrounding ground, toned toward
-    // pavement) and darken a soft ring at each base. Roofs keep the original photo. Buildings off -> original ground.
-    let groundTex = null;
-    async function loadBake() {
+    let groundTex = null, trimTimer;
+    async function loadBake(name, w, h, deferDecode = false) {
       let url;
       try {
-        url = await load('urban.png', 'url');
+        const bytes = await load(name, 'blob');
+        // Keep only compressed bytes during the city build. The full-size
+        // WebP expands to 53 MiB and isn't needed to colour the trees.
+        if (deferDecode) { await BOOT.mapReady; BOOT.decodingGround(true); }
+        url = URL.createObjectURL(bytes);
         const img = new Image(); img.src = url; await img.decode();
-        if (img.width !== 1024 || img.height !== 853) throw new Error('Unexpected urban mask size');
+        if (img.width !== w || img.height !== h) throw new Error('Unexpected dimensions');
         return img;
-      } catch (e) { console.warn('Using local urban coverage without baked shade:', e.message); return null; }
-      finally { if (url) URL.revokeObjectURL(url); }
-    }
-    function cleanGround(bake) {
-      // blurs run on a quarter-size copy (full-size canvas blurs froze some browsers); only the cut-out and the
-      // pavement tint are drawn at full size
-      const t0 = performance.now();
-      const img = tex.image, w = img.width, h = img.height, WP = (NX - 1) * CELL, HP = (NY - 1) * CELL;
-      // footprints are traced straight into each context (a shared Path2D with ~55k outlines took over a minute to build)
-      const XS = [];                  // one entry per building part: its rings in canvas pixels
-      for (const p of P) XS.push(p.r.map(r => {
-        const q = new Float32Array(r.length);
-        for (let i = 0; i < r.length; i += 2) { q[i] = (r[i] / 10 + WP / 2) / WP * w; q[i + 1] = (r[i + 1] / 10 + HP / 2) / HP * h; }
-        return q;
-      }));
-      const fillFp = ctx => {         // many small fills: one fill of a 55k-outline path took over a minute
-        for (const rings of XS) {
-          ctx.beginPath();
-          for (const q of rings) { ctx.moveTo(q[0], q[1]); for (let i = 2; i < q.length; i += 2) ctx.lineTo(q[i], q[i + 1]); ctx.closePath(); }
-          ctx.fill('evenodd');
-        }
-      };
-      const mk = (cw, ch) => { const c = document.createElement('canvas'); c.width = cw; c.height = ch; return [c, c.getContext('2d')]; };
-      const sw = w >> 2, shh = h >> 2;
-      // full size: photo with the footprints cut out
-      const [A, a] = mk(w, h); a.drawImage(img, 0, 0); a.globalCompositeOperation = 'destination-out'; fillFp(a);
-      // quarter size: the surrounding ground smeared into the holes, and a soft footprint mask for the base ring
-      const [S, sctx] = mk(sw, shh);
-      sctx.fillStyle = '#86857f'; sctx.fillRect(0, 0, sw, shh);
-      sctx.filter = 'blur(6px)'; sctx.drawImage(A, 0, 0, sw, shh); sctx.filter = 'blur(2px)'; sctx.drawImage(A, 0, 0, sw, shh); sctx.filter = 'none';
-      const [M, m] = mk(sw, shh);
-      const [M0, m0] = mk(sw, shh);
-      m0.fillStyle = '#fff'; m0.fillRect(0, 0, sw, shh); m0.scale(0.25, 0.25); m0.fillStyle = 'rgb(150,150,150)'; fillFp(m0);
-      m.fillStyle = '#fff'; m.fillRect(0, 0, sw, shh); m.filter = 'blur(3px)'; m.drawImage(M0, 0, 0); m.filter = 'none';
-      const t1 = performance.now();
-      const [O, o] = mk(w, h);
-      o.imageSmoothingEnabled = true; o.drawImage(S, 0, 0, w, h); o.drawImage(A, 0, 0);
-      o.globalAlpha = 0.35; o.fillStyle = '#7f7e79'; fillFp(o); o.globalAlpha = 1;      // toward pavement
-      o.globalCompositeOperation = 'multiply'; o.drawImage(M, 0, 0, w, h); o.globalCompositeOperation = 'source-over';   // base ring
-      // tools/bake_island.py packs pavement, building shade and canopy into the old mask's one read.
-      // Apply the same ragged edge as the city; the offline raster includes parts outside play.
-      if (bake) {
-        const [mask, ctx] = mk(sw, shh);
-        ctx.drawImage(bake, 0, 0);
-        const pixels = ctx.getImageData(0, 0, sw, shh), data = pixels.data;
-        for (let y = 0; y < shh; y++) for (let x = 0; x < sw; x++) {
-          const i = (y * sw + x) * 4;
-          if (!(data[i] | data[i + 1] | data[i + 2])) continue;
-          const edge = edgeAt(((x + 0.5) / sw - 0.5) * WP, ((y + 0.5) / shh - 0.5) * HP);
-          if (edge >= 0.98) continue;
-          const k = THREE.MathUtils.smoothstep(edge, 0.75, 0.98);
-          data[i] *= k; data[i + 1] *= k; data[i + 2] *= k;
-        }
-        ctx.putImageData(pixels, 0, 0);
-        URBAN.map.value = new THREE.CanvasTexture(mask);
-      } else {
-        const [Dn, dn] = mk(sw, shh); dn.filter = 'blur(5px)'; dn.drawImage(M0, 0, 0); dn.filter = 'none';
-        const dd = dn.getImageData(0, 0, sw, shh).data;
-        const [Pq, pq] = mk(sw, shh); pq.drawImage(img, 0, 0, sw, shh); const pd = pq.getImageData(0, 0, sw, shh).data;
-        const [U, uc] = mk(sw, shh), ud = uc.createImageData(sw, shh), u8 = ud.data;
-        for (let i = 0; i < sw * shh; i++) {
-          const cov = (255 - dd[i * 4]) / 105, R = pd[i * 4], G = pd[i * 4 + 1], B = pd[i * 4 + 2];
-          let u = Math.min(1, Math.max(0, (cov - 0.06) / 0.16));
-          if (G > R + 6 && G > B + 2) u *= 0.15;            // grass and trees stay photo
-          if (B > R + 12 && G > R) u = 0;                    // water stays water
-          u8[i * 4] = Math.round(u * 255); u8[i * 4 + 3] = 255;
-        }
-        uc.putImageData(ud, 0, 0);
-        const [U2, u2] = mk(sw, shh); u2.filter = 'blur(1.5px)'; u2.drawImage(U, 0, 0);
-        URBAN.map.value = new THREE.CanvasTexture(U2);
+      } catch (e) { console.warn('Optional ' + name + ' unavailable:', e.message); return null; }
+      finally {
+        if (url) URL.revokeObjectURL(url);
+        if (deferDecode) BOOT.decodingGround(false);
       }
+    }
+    // Each full-size texture can occupy ~71 MiB with mipmaps. Keep the
+    // source images for re-upload but don't pin both GPU copies on phones.
+    function trimGround() {
+      if (photoMat.map !== tex && roofStyle === 'plain') tex.dispose();
+      if (groundTex && photoMat.map !== groundTex) groundTex.dispose();
+    }
+    function selectGround() {
+      const generated = groundTex && st.buildings && URBAN.on.value;
+      photoMat.map = generated ? groundTex : tex;
+      URBAN.pavement.value = generated ? 0 : 1;
+      // The generated image already carries the sharp part of the cast.
+      URBAN.shade.value.set(st.buildings ? (generated ? 0.19 : 0.72) : 0, st.trees ? 0.32 : 0);
+      if (LITE && groundTex) {
+        // Let rapid comparisons finish before evicting either map.
+        clearTimeout(trimTimer); trimTimer = setTimeout(trimGround, 4000);
+      }
+    }
+    function installMask(bake) {
+      if (!bake) return;
+      const start = performance.now(), sw = bake.width, shh = bake.height;
+      const mask = document.createElement('canvas'); mask.width = sw; mask.height = shh;
+      const ctx = mask.getContext('2d');
+      ctx.drawImage(bake, 0, 0);
+      const pixels = ctx.getImageData(0, 0, sw, shh), data = pixels.data;
+      const WP = (NX - 1) * CELL, HP = (NY - 1) * CELL;
+      for (let y = 0; y < shh; y++) for (let x = 0; x < sw; x++) {
+        const i = (y * sw + x) * 4;
+        if (!(data[i] | data[i + 1] | data[i + 2])) continue;
+        const edge = edgeAt(((x + 0.5) / sw - 0.5) * WP, ((y + 0.5) / shh - 0.5) * HP);
+        if (edge >= 0.98) continue;
+        const k = THREE.MathUtils.smoothstep(edge, 0.75, 0.98);
+        data[i] *= k; data[i + 1] *= k; data[i + 2] *= k;
+      }
+      ctx.putImageData(pixels, 0, 0);
+      URBAN.map.value.dispose();
+      URBAN.map.value = new THREE.CanvasTexture(mask);
       URBAN.map.value.minFilter = THREE.LinearFilter;
       URBAN.map.value.generateMipmaps = false;
-      groundTex = new THREE.CanvasTexture(O); groundTex.encoding = THREE.sRGBEncoding; groundTex.anisotropy = tex.anisotropy;
-      photoMat.map = st.buildings ? groundTex : tex; photoMat.needsUpdate = true;
-      st.groundMs = [Math.round(t1 - t0), Math.round(performance.now() - t1)];
+      st.groundMs[0] = Math.round(performance.now() - start);
+    }
+    // Composite once into the old cleaned-photo slot. The transparent
+    // source is decoded on the CPU, never bound as another WebGL map.
+    function installGround(paint) {
+      if (!paint) return;
+      const start = performance.now(), canvas = document.createElement('canvas');
+      canvas.width = paint.width; canvas.height = paint.height;
+      const ctx = canvas.getContext('2d', { alpha: false });
+      ctx.drawImage(tex.image, 0, 0);
+      ctx.drawImage(paint, 0, 0);
+      paint.removeAttribute('src');
+      groundTex = new THREE.CanvasTexture(canvas);
+      groundTex.encoding = tex.encoding; groundTex.anisotropy = tex.anisotropy;
+      selectGround();
+      trimGround();
+      st.groundMs[1] = Math.round(performance.now() - start);
+      st.generated = true;
     }
     // ---- tree culling (perf, 2026-11-03): trees are drawn only in 250 m cells some camera (main view or an open UAS feed)
     //      can see, in three levels of detail by distance (all devices): full trees close in; past TREE_NEAR a 20-triangle
@@ -1608,15 +1699,16 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
     function buildTrees(T) {
       // Lumpy crowns (4 shapes, darker underneath) on trunks, coloured from the photo under each tree;
       // tall narrow trees (palms, mostly) get a thin leaning trunk and a star of drooping fronds.
-      const pc = document.createElement('canvas'); pc.width = 2048; pc.height = 1706;
-      const pg = pc.getContext('2d'); pg.drawImage(tex.image, 0, 0, pc.width, pc.height);
-      const PX = pg.getImageData(0, 0, pc.width, pc.height).data;
+      const pw = 2048, ph = 1706, pc = document.createElement('canvas'); pc.width = pw; pc.height = ph;
+      const pg = pc.getContext('2d'); pg.drawImage(tex.image, 0, 0, pw, ph);
+      const PX = pg.getImageData(0, 0, pw, ph).data;
+      pc.width = pc.height = 0; // release the ~13 MiB backing store; PX is an independent copy
       const WP = (NX - 1) * CELL, HP = (NY - 1) * CELL;
       function photoAt(x, z) {                // average 2 x 2 photo pixels (~6 m) under a point, sRGB 0-255
-        const c = Math.floor((x + WP / 2) / WP * pc.width), r = Math.floor((z + HP / 2) / HP * pc.height);
+        const c = Math.floor((x + WP / 2) / WP * pw), r = Math.floor((z + HP / 2) / HP * ph);
         let R = 0, G = 0, B = 0, k = 0;
         for (let dr = 0; dr < 2; dr++) for (let dc = 0; dc < 2; dc++) {
-          const cc = Math.min(pc.width - 1, Math.max(0, c + dc)), rr = Math.min(pc.height - 1, Math.max(0, r + dr)), o = (rr * pc.width + cc) * 4;
+          const cc = Math.min(pw - 1, Math.max(0, c + dc)), rr = Math.min(ph - 1, Math.max(0, r + dr)), o = (rr * pw + cc) * 4;
           R += PX[o]; G += PX[o + 1]; B += PX[o + 2]; k++;
         }
         return [R / k, G / k, B / k];
@@ -1742,14 +1834,20 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
     }
     const metaEl = document.getElementById('city-meta');
     async function init() {
-      const bake = loadBake();
-      let d;
-      try { d = await load('city.json', 'json'); }
-      catch (e) { console.warn('city.json not loaded:', e.message); if (metaEl) metaEl.textContent = 'Buildings and trees: data not found.'; BOOT.done('city'); return; }
+      // Start the city first. Neither optional image gates its visibility
+      // grids; if the city fails, don't display shadows of absent buildings.
+      st.groundMs = [0, 0];
+      const city = load('city.json', 'json');
+      const mask = loadBake('urban.png', 1024, 853);
+      const surface = loadBake('ground.webp', tex.image.width, tex.image.height, true);
+      const d = await city;
+      if (!Array.isArray(d.b) || !d.b.length || !Array.isArray(d.t) || d.t.length % 4) throw new Error('Invalid city data');
+      mask.then(installMask).catch(e => console.warn('Mask unavailable', e));
+      surface.then(installGround).catch(e => console.warn('Ground paint unavailable', e));
       const t0 = performance.now();
       [OB, OT] = await Promise.all([grid(d.ob), grid(d.ot)]);
       // A slow optional asset must not hold up the city or observer visibility.
-      const [mask, paint] = await Promise.all([Promise.race([bake, new Promise(resolve => setTimeout(resolve, 250, null))]), paintWithinBudget()]);
+      const paint = await paintWithinBudget();
       { // trimmed edge (TRIM): drop buildings and trees out in the false land, where they would stand bright in the shadow
         d.b = d.b.filter(b => edgeAt(b[3][0] / 10, b[3][1] / 10) > 0.75);
         const t = []; for (let i = 0; i < d.t.length; i += 4) if (edgeAt(d.t[i] / 10, d.t[i + 1] / 10) > 0.75) t.push(d.t[i], d.t[i + 1], d.t[i + 2], d.t[i + 3]); d.t = t; }
@@ -1764,7 +1862,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
             if (rr >= 0 && cc >= 0 && rr < NY && cc < NX && Math.hypot((cc + 0.5) * CELL - HW - x, (rr + 0.5) * CELL - HH - z) <= r + CELL / 2) OT[rr * NX + cc] = 0;
         }
         d.t = t; }
-      buildBuildings(d.b, paint); cleanGround(mask); buildTrees(d.t);
+      buildBuildings(d.b, paint); buildTrees(d.t);
       st.parts = d.b.length; st.trees_n = d.t.length / 4; st.ms = Math.round(performance.now() - t0);
       grp.scale.y = ex; grp.visible = true; bGrp.visible = st.buildings; tGrp.visible = st.trees;
       st.ready = true; blockers(); if (VS.op) runViewshed(); if (onCityReady) onCityReady(); fillOpList(); BOOT.done('city');
@@ -1773,15 +1871,15 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
     function setRoofs(style) {
       roofStyle = style;
       for (const m of bGrp.children) if (m.userData.roofStyle) m.material = style === 'plain' ? m.userData.plain : m.userData.photo;
+      selectGround();
     }
     function set(which, on) {
       st[which] = on; (which === 'buildings' ? bGrp : tGrp).visible = on;
-      URBAN.shade.value.set(st.buildings ? 0.72 : 0, st.trees ? 0.32 : 0);
-      if (which === 'buildings' && groundTex) { photoMat.map = on ? groundTex : tex; photoMat.needsUpdate = true; }
+      selectGround();
       blockers(); if (VS.op) runViewshed();
     }
-    init();
-    return { set, setRoofs, roofAt, treeTick: (cams, force) => { if (treeLOD) treeLOD.update(cams, force); }, solidAt: (x, z) => roofAt(x, z, true) !== null, get ready() { return st.ready; }, debug: { st, P, roofAt, idx, get HB() { return HB; }, bGrp, tGrp } };
+    init().catch(e => BOOT.error('city', e));
+    return { set, setRoofs, selectGround, roofAt, treeTick: (cams, force) => { if (treeLOD) treeLOD.update(cams, force); }, solidAt: (x, z) => roofAt(x, z, true) !== null, get ready() { return st.ready; }, debug: { st, P, roofAt, idx, get HB() { return HB; }, bGrp, tGrp } };
   })();
   window.__city = CITY.debug; window.__trees = CITY.treeTick;
 
@@ -1870,7 +1968,8 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
     const lin = v => Math.pow(v / 255, 2.2);
     const ASPH = [[86, 88, 92], [98, 99, 102], [116, 116, 114]].map(c => c.map(lin)), KERB = [184, 182, 174].map(lin);
     (async () => {
-      let d; try { d = await load('roads.json', 'json'); } catch (e) { console.warn('roads.json not loaded:', e.message); BOOT.done('roads'); return; }
+      const d = await load('roads.json', 'json');
+      if (!Array.isArray(d.r) || !d.r.length) throw new Error('Invalid road network');
       // trimmed edge (TRIM): cut each road where the false land begins, keeping the pieces in play
       d.r = d.r.flatMap(([wd, cls, f]) => {
         const out = []; let run = [];
@@ -2035,7 +2134,7 @@ float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       ROADNET = buildRoadNet(d.r);
       if (onRoadNet) onRoadNet(); BOOT.done('roads');
       addSurfacePaint().catch(err => console.warn('Optional surface paint unavailable', err));
-    })();
+    })().catch(e => BOOT.error('roads', e));
     // One indexed, non-pickable layer under Hybrid. Never part of the road
     // network, depth buffer, visibility calculations or boot dependencies.
     async function addSurfacePaint() {
@@ -2498,6 +2597,7 @@ void main(){
   const gh = document.getElementById('gr-hybrid'), gp = document.getElementById('gr-photo'), gr = document.getElementById('gr-relief');
   function groundMode(m) {
     ground.material = m === 'relief' ? reliefMat : photoMat; URBAN.on.value = m === 'hybrid' ? 1 : 0;
+    CITY.selectGround();
     if (window.__roads) window.__roads.visible = m === 'hybrid';
     for (const [b, k] of [[gh, 'hybrid'], [gp, 'photo'], [gr, 'relief']]) if (b) b.setAttribute('aria-pressed', String(k === m));
   }
@@ -3243,6 +3343,20 @@ void main(){
     return { tick, linkUAS(api) { UL = api; }, lpsChanged: drawUnits, onImpact: f => impactFns.push(f), onExaggeration() { for (const u of units) placeSprite(u); }, blast(e, n, size, y, kind) { burst({ e, n, y, t: simT }, { t: { burst: size }, kind }); }, netShot, log, setUnits, debug: { QF, quicks, quickFire, tick, unitList, units, get speed() { return speed; }, set speed(v) { speed = Math.max(0, +v || 0); }, missions, fx, parseGrid, toGrid, addUnit, TYPES, BAL, maskRound, syncAngle, unitGroup, arcGroup, fxGroup, get simT() { return simT; }, set simT(v) { simT = Math.max(0, +v || 0); } } };
   })();
   window.__fires = FIRES.debug; window.__view = { camera, controls, toLocal, heightAt, renderer, scene }; window.__firesHook = () => { FIRES.onExaggeration(); if (typeof OPFOR !== 'undefined') OPFOR.onExaggeration(); };
+  // Optional instructor free-camera bookmarks. Never move an observer or feed.
+  if (!STUDENT) {
+    const tour = new URLSearchParams(location.search).get('tour');
+    const view = new Map([
+      ['1', [-1480, 377, -185, -1615, 6, -520]],
+      ['civic', [-2655, 405, -1000, -2580, 5, -1620]],
+      ['royal', [470, 105, 1914, 470, 15, 1720]],
+      ['convention', [-154, 161, 534, -294, 25, 318]],
+      ['park', [-1010, 300, 1001, -1570, 4, 355]],
+    ]).get(tour);
+    if (view) document.getElementById('wl-start').addEventListener('click', () => {
+      camera.position.set(view[0], view[1], view[2]); controls.target.set(view[3], view[4], view[5]);
+    }, { once: true });
+  }
 
 
   // ---- OPFOR: enemy groups (convoys), drawn routes, ships that carry cargo groups.
@@ -3926,8 +4040,9 @@ void main(){
     }
     // models load on first use (perf/memory, 2026-11-03): a type's file is fetched when a group first contains it
     const asked = new Set();
-    function needModel(t) {
+    async function needModel(t) {
       if (asked.has(t) || !MODELS[t] || !THREE.GLTFLoader) return; asked.add(t);
+      await BOOT.mapReady;
       new THREE.GLTFLoader().load(MODELS[t].url, gl => {
         if (VT[t].foot) { gl.scene.traverse(o => { if (o.isMesh) foot.setModel(o.geometry); }); return; }
         tmpl[t] = gl.scene;
@@ -5293,6 +5408,7 @@ void main(){
       if (!THREE.GLTFLoader) return;
       await loadBoat();
       if (LITE) return;                          // lite: cars use untextured silhouettes (30 textured models cost too much memory on a phone)
+      await BOOT.mapReady;
       // one at a time, in the background: 30 small files; cars use silhouettes until their model arrives
       const loader = new THREE.GLTFLoader();
       for (let mi = 0; mi < specs.length; mi++) {
@@ -5654,11 +5770,20 @@ void main(){
     function saveLPs() { if (lpsReady && !NOSAVE) try { localStorage.setItem(STORE.lps, JSON.stringify(lpList())); } catch (e) {} }
     // Default set (Lee's KML v1.2 converted): { lps: [{ fam, name, e, n }] } (an old rounds field is ignored)
     let savedLPs = null; try { savedLPs = JSON.parse(localStorage.getItem(STORE.lps)); } catch (e) {}
+    // Don't strand a previously saved exercise in a reload loop because of
+    // one corrupt entry. Leave the stored copy alone until the user edits it.
+    if (Array.isArray(savedLPs) && !validLPs(savedLPs)) {
+      console.warn('Ignoring malformed saved launch points.');
+      savedLPs = savedLPs.filter(validLP);
+    }
     // a room's student starts with none: it gets the host's
-    (NET.client ? Promise.resolve(null) : Array.isArray(savedLPs) ? Promise.resolve({ lps: savedLPs }) : fetch('data/uas.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null)).then(j => {
-      if (!j || !Array.isArray(j.lps)) return;
+    // Even a saved list must wait until the controls below are initialized.
+    const initialLPs = NET.client ? Promise.resolve({ lps: [] }) :
+      Array.isArray(savedLPs) ? Promise.resolve({ lps: savedLPs }) : load('uas.json', 'json');
+    initialLPs.then(j => {
+      if (!validLPs(j.lps)) throw new Error('Invalid launch point list');
       for (const l of j.lps) if (FAMS[l.fam]) { const p = toLocal(l.e, l.n); addLP(l.fam, p.x, p.z, l.name); }
-    }).catch(() => {}).then(() => { lpsReady = true; BOOT.done('friendly'); });
+    }).then(() => { lpsReady = true; BOOT.done('friendly'); }).catch(e => BOOT.error('friendly', e));
 
     // ---- drones
     function launch(lp, type, target) {
@@ -6820,7 +6945,7 @@ void main(){
 
     function isValid(s) {
       const VT = OPFOR.debug.VT;
-      return !!s && s.format === 'fist-scenario' && s.version === 1 && Array.isArray(s.units) && Array.isArray(s.lps) && !!s.opfor && Array.isArray(s.opfor.groups) &&
+      return !!s && s.format === 'fist-scenario' && s.version === 1 && Array.isArray(s.units) && validLPs(s.lps) && !!s.opfor && Array.isArray(s.opfor.groups) &&
         (s.ops === undefined || validOps(s.ops)) &&
         s.opfor.groups.every(g => Array.isArray(g.route) && Array.isArray(g.units) && g.units.every(u => VT[u.type]));
     }
@@ -7668,7 +7793,7 @@ void main(){
     return { send, stop };
   }
 
-  // ---- welcome screen and live sessions (2026-11-13). A plain /trainer/ opens the welcome screen: Start Simulation (solo,
+  // ---- welcome screen and live sessions (2026-11-13). A plain /trainer/ opens the welcome screen: Start Sandbox (solo,
   //      as before), Host Live Session (solo plus a session code: hostSession) or Join Live Session (code + callsign, then
   //      the page reloads as ?join=CODE&cs=CALLSIGN). A student link ?join=CODE without &cs asks only for the callsign.
   //      An instructor can also host later from the topbar's Host Live Session button. The Live Session panel (w-session)
@@ -7737,9 +7862,13 @@ void main(){
     syncBtn();
     if (!NET.host && !win.hidden) __wins.show('w-session', false);   // a panel left open last time, with no session now
 
-    // the welcome screen (WELCOME, near the top) shows before the terrain loads; what was chosen meanwhile runs now
-    WELCOME.ready(a => { if (a === 'host') hostSession(newCode()); else openRoom(); });
-    if (NET.room && NET.cs) openRoom();         // ?room=CODE (instructor) or ?join=CODE&cs=… (student) in the address
+    // Don't advertise an instructor map that may still fail to load. Student
+    // links and callsign submissions connect as before.
+    WELCOME.ready(a => { if (a === 'host') BOOT.after(() => hostSession(newCode())); else openRoom(); });
+    if (NET.room && NET.cs) {
+      if (NET.host) BOOT.after(openRoom);
+      else openRoom();
+    }
     return { hostSession, endSession, newCode };
   })();
   window.__session = SESSION;
@@ -7848,5 +7977,5 @@ void main(){
     // testing aid: window.__frame() runs one frame by hand (a page in a hidden window gets no animation frames)
     if (!window.__frame) window.__frame = () => loop(performance.now(), true);
   })();
-})().catch(err => { const m = 'The terrain could not load in this browser: ' + err.message;
+})().catch(err => { const m = 'Sandbox could not start in this browser. ' + (err.message || 'Please retry.');
   if (window.__boot) window.__boot.fail(m); else { const l = document.getElementById('loading'); l.hidden = false; l.textContent = m; } });

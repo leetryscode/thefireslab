@@ -1,4 +1,4 @@
-/* Kill Chain Simulator (was FiST Trainer) — styles. The Fires Lab, Catherine Lake Creations LLC. */
+/* Kill Chain Sandbox (was FiST Trainer) — styles. The Fires Lab, Catherine Lake Creations LLC. */
 /* Fonts: the course's bundled files (site), or fonts/ beside the page (artifact preview). */
 @font-face {
   font-family: 'Barlow Condensed'; font-style: normal; font-weight: 500; font-display: swap;
@@ -210,17 +210,24 @@ body.qf-armed::after { content: ''; position: fixed; inset: 0; pointer-events: n
 @media (prefers-reduced-motion: reduce) { #qf-armed .dot { animation: none; } }
 .win #qf-paint[aria-pressed="true"] { background: #c8402c; border-color: #ff4a32; color: #fff; }
 #loading[hidden] { display: none; }
-/* boot screen (2026-11-15): covers the page until buildings, streets and shaders are in; lines type out, OK when done */
+/* Real readiness checklist. Keep the welcome menu above normal progress. */
 #loading { position: fixed; inset: 0; z-index: 55; display: grid; place-items: center; padding: 16px;
-  background: radial-gradient(ellipse at 50% 45%, #161c13 0%, #080a07 70%); transition: opacity .5s ease; }
+  overflow-y: auto; background: radial-gradient(ellipse at 50% 45%, #161c13 0%, #080a07 70%); transition: opacity .5s ease; }
 #loading.out { opacity: 0; pointer-events: none; }
-.bt-card { width: min(440px, 100%); display: grid; gap: 14px; }
+.bt-card { width: min(440px, 100%); min-width: 0; display: grid; gap: 14px; }
 .bt-title { font: 700 22px var(--font-head); letter-spacing: .14em; text-transform: uppercase; color: var(--brass);
   padding-bottom: 8px; border-bottom: 1px solid var(--line); }
-#bt-log { min-height: 13em; font: 500 13px/1.75 var(--font-mono); color: var(--dim); white-space: pre; overflow: hidden; }
+#bt-log { font: 500 13px/1.9 var(--font-mono); color: var(--dim); }
+#bt-log > div { display: flex; align-items: baseline; gap: 8px; }
+#bt-log > div::after { content: ""; flex: 1; border-bottom: 1px dotted var(--line); }
+#bt-log b { order: 1; color: var(--brass); }
 #bt-log .ok { color: #8fd08a; font-weight: 600; }
-#bt-log .bt-ready { color: var(--brass); font-weight: 600; }
-.bt-cur { display: inline-block; width: .6em; height: 1.05em; margin-left: 2px; vertical-align: -.15em; background: var(--brass); animation: btblink 1s steps(1) infinite; }
+#bt-status { min-height: 2.8em; font: 500 14px/1.4 var(--font-body); color: var(--ink); overflow-wrap: anywhere; }
+#bt-retry { justify-self: start; min-height: 44px; padding: 8px 18px; }
+#bt-retry[hidden] { display: none; }
+#loading.failed { z-index: 1001; }
+#loading.failed #bt-status, #bt-log .failed { color: #ffb6a0; }
+.bt-cur { display: inline-block; width: .6em; height: 1em; vertical-align: -.15em; background: var(--brass); animation: btblink 1s steps(1) infinite; }
 @keyframes btblink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .bt-cur { animation: none; } #loading { transition: none; } }
 @media (max-width: 380px) { #bt-log { font-size: 11.5px; } }
@@ -494,7 +501,7 @@ a.tb-name:hover { color: var(--brass); }
 #room-who li.empty { font: 400 13px var(--font-body); letter-spacing: 0; text-transform: none; color: var(--dim); white-space: normal; }
 .ug.ctl { flex-basis: 100%; }
 
-/* ---- Welcome screen and live sessions (2026-11-13). Start Simulation is the big default; Host / Join beside it. */
+/* ---- Welcome screen and live sessions. Start Sandbox is the big default; Host / Join beside it. */
 #welcome { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px;
   background: rgba(6, 8, 5, 0.72); backdrop-filter: blur(4px); overflow-y: auto; }
 #welcome[hidden] { display: none; }

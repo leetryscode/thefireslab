@@ -16,6 +16,14 @@ from shapely.affinity import translate
 DATA = Path(__file__).resolve().parents[1] / "trainer" / "data"
 UTM = Transformer.from_crs(4326, 26904, always_xy=True)
 BOUNDS = box(-59950, -49950, 59950, 49950)
+# Building ways, not whole city blocks. A name is attached only to lidar
+# parts that lie predominantly inside the corresponding footprint.
+LANDMARKS = {
+    67136074: "iolani",
+    61956010: "hale",
+    61759072: "royal",
+    61720485: "convention",
+}
 
 
 def local(n):
@@ -28,6 +36,7 @@ class Streets(osmium.SimpleHandler):
         super().__init__()
         self.walks, self.aisles, self.lots = set(), [], []
         self.decks, self.sheds = [], []
+        self.landmarks = {}
 
     def node(self, n):
         t = n.tags
@@ -41,7 +50,9 @@ class Streets(osmium.SimpleHandler):
         if t.get("location") == "underground" or t.get("layer", "0").startswith("-"):
             return
         building = t.get("building")
-        if t.get("service") == "parking_aisle" and t.get("highway") == "service":
+        if w.id in LANDMARKS:
+            dest = self.landmarks.setdefault(LANDMARKS[w.id], [])
+        elif t.get("service") == "parking_aisle" and t.get("highway") == "service":
             dest = self.aisles
         elif building in ("parking", "garages") or t.get("parking") == "multi-storey":
             dest = self.decks
@@ -113,8 +124,9 @@ def bake(pbf):
     src.apply_file(pbf, locations=True)
     roads = json.loads((DATA / "roads.json").read_bytes())["r"]
     city = json.loads((DATA / "city.json").read_bytes())["b"]
-    parts, facades = [], []
+    parts, facades, landmarks = [], [], []
     decks, sheds = STRtree(src.decks), STRtree(src.sheds)
+    named = {key: STRtree(shapes) for key, shapes in src.landmarks.items()}
     for base, top, rgb, *rings in city:
         if rgb & (1 << 24):
             continue
@@ -123,14 +135,20 @@ def bake(pbf):
         parts.append(part)
         if part.area < 12000 or top - base > 450:
             continue
+        for name, tree in named.items():
+            if any(part.intersection(tree.geometries[i]).area > part.area * .6 for i in tree.query(part)):
+                landmarks.append([*outer[0], top, name])
+                break
         for style, tree in (("deck", decks), ("shed", sheds)):
             if any(part.intersection(tree.geometries[i]).area > part.area * .55 for i in tree.query(part)):
                 # Anchor to a vertex and roof elevation, not the mutable city array order.
                 facades.append([*outer[0], top, style])
                 break
     nodes = {(x, z) for _, cls, f in roads if cls < 2 for x, z in zip(f[::2], f[1::2])}
+    if {item[3] for item in landmarks} != set(LANDMARKS.values()):
+        raise ValueError("Check Honolulu landmark ways against the current lidar")
     result = {"licence": "© OpenStreetMap contributors, ODbL 1.0", "crossings": sorted(src.walks & nodes),
-              "rows": parking_rows(src, roads, parts), "facades": sorted(facades)}
+              "rows": parking_rows(src, roads, parts), "facades": sorted(facades), "landmarks": sorted(landmarks)}
     out = DATA / "streets.json"
     out.write_text(json.dumps(result, separators=(",", ":")), encoding="utf-8")
     print(out.name, out.stat().st_size, "bytes", {k: len(v) for k, v in result.items() if isinstance(v, list)})
