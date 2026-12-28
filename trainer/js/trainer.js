@@ -438,23 +438,47 @@ void main(){
     hz: { value: new THREE.Color(HORIZON).convertSRGBToLinear() },
     zn: { value: new THREE.Color(ZENITH).convertSRGBToLinear() }
   };
+  // One 256 px tile, baked once. Integer cycles keep it seamless; two scrolled samples hide the repeat.
+  const waveTex = (() => {
+    // U is the travel axis. Crests sit across it, with a modest trade-wind spread.
+    const N = 256, h = new Float32Array(N * N), waves = [[4, 0, 0.26, 0.0], [5, 1, 0.20, 1.7], [5, -1, 0.20, 3.1], [3, 2, 0.16, 0.8], [4, -2, 0.14, 2.4], [2, 3, 0.12, 4.2], [6, 2, 0.10, 5.1], [1, -4, 0.08, 0.4]];
+    const hash = (x, y) => { const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return n - Math.floor(n); };
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const u = x / N, v = y / N; let z = 0;
+      for (const [kx, ky, a, p] of waves) z += a * Math.cos(6.2832 * (kx * u + ky * v) + p);
+      z += (hash(x, y) - 0.5) * 0.14;
+      h[y * N + x] = z;
+    }
+    const data = new Uint8Array(N * N * 4);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const i = y * N + x, dx = h[y * N + (x + 1) % N] - h[y * N + (x + N - 1) % N], dz = h[((y + 1) % N) * N + x] - h[((y + N - 1) % N) * N + x];
+      const nx = -dx * 1.8, nz = -dz * 1.8, ny = 1, inv = 1 / Math.hypot(nx, ny, nz);
+      data[i * 4] = Math.round((nx * inv * 0.5 + 0.5) * 255); data[i * 4 + 1] = Math.round((nz * inv * 0.5 + 0.5) * 255);
+      data[i * 4 + 2] = Math.round((ny * inv * 0.5 + 0.5) * 255); data[i * 4 + 3] = 255;
+    }
+    const t = new THREE.DataTexture(data, N, N); t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t;
+  })();
   const WATER_GLSL = `
 uniform float uTime; uniform vec3 uSun; uniform vec3 uHz; uniform vec3 uZn;
+uniform sampler2D uWaveMap;
 // hash without sin (2026-11-16): sin of a large argument is coarse on Direct3D and drew the sea in blocks; cheaper too
 float wh21(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float wnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(wh21(i), wh21(i + vec2(1, 0)), f.x), mix(wh21(i + vec2(0, 1)), wh21(i + vec2(1, 1)), f.x), f.y); }
-// surface normal from six directional waves (lengths 4-60 m, mostly running one way, like a trade-wind sea);
-// a wave fades out once it is shorter than ~3 screen pixels, so nothing shimmers; slow noise breaks the pattern up
+// surface normal from two scrolled samples of a baked trade-wind tile; fades out once a pixel covers ~24 m of water
 vec3 waveNormal(vec2 q, float px){
-  vec2 g = vec2(0.0); float t = uTime, ph = wnoise(q * 0.012) * 6.0 + wnoise(q * 0.05) * 1.5;
-  #define WAVE(dx, dy, L, s) { vec2 d = normalize(vec2(dx, dy)); float k = 6.2832 / L, w = sqrt(9.8 * k); \
-    float f = 1.0 - smoothstep(0.2, 0.4, px / L), a = dot(d, q) * k - w * t + ph; a -= 6.2832 * floor(a / 6.2832); \
-    g += d * (s * f * cos(a)); }   /* angle wrapped to 0-2pi first: cos of thousands of radians is coarse on Direct3D */
-  // (dx, dy) is the way the crests travel in world x/z: +x east, +z south, so negative dy runs north-east onto the beaches
-  // Keep the long swells subtle: these are the last waves left at island scale.
-  WAVE(0.8, -0.6, 60.0, 0.019) WAVE(0.18, -0.98, 39.0, 0.024) WAVE(0.97, -0.25, 22.0, 0.031)
-  WAVE(0.4, -0.92, 11.0, 0.039) WAVE(0.92, 0.15, 7.0, 0.035) WAVE(0.7, -0.72, 4.3, 0.033)
+  float t = uTime;
+  // Travel is north-east (+x east, -z north), onto the beaches. UV scroll is opposite the travel.
+  float n1 = wnoise(q * 0.012), n2 = wnoise(q * 0.05);
+  vec2 qw = q + vec2(n1 - 0.5, n2 - 0.5) * 26.0 + vec2(n2 - 0.5, 0.5 - n1) * 11.0;
+  vec2 ne = vec2(0.7071, -0.7071), cr = vec2(0.7071, 0.7071);
+  vec2 ne2 = vec2(0.7880, -0.6157), cr2 = vec2(0.6157, 0.7880);
+  vec2 uv1 = vec2(dot(qw, ne), dot(qw, cr)) / 112.0 - vec2(0.034, 0.0) * t;
+  vec2 uv2 = vec2(dot(qw, ne2), dot(qw, cr2)) / 47.0 - vec2(0.041, 0.006) * t;
+  vec2 a = texture2D(uWaveMap, uv1).rg * 2.0 - 1.0, b = texture2D(uWaveMap, uv2).rg * 2.0 - 1.0;
+  float fade = 1.0 - smoothstep(8.0, 24.0, px);
+  vec2 g = ((ne * a.x + cr * a.y) * 0.55 + (ne2 * b.x + cr2 * b.y) * 0.42) * fade;
   return normalize(vec3(-g.x, 1.0, -g.y));
 }
 float wPx;   // metres of water per screen pixel; set first thing in main, outside the land/water branch
@@ -555,7 +579,7 @@ vec3 hazeOver(vec3 c, vec3 P){       // world position -> haze grid; past the gr
   return mix(c, uHazeCol, k * ${HAZE_MAX});
 }
 `;
-  function waterUniforms(sh) { sh.uniforms.uTime = WATER.time; sh.uniforms.uSun = WATER.sunDir; sh.uniforms.uHz = WATER.hz; sh.uniforms.uZn = WATER.zn; sh.uniforms.hazeMap = HAZE.map; sh.uniforms.uHazeCol = HAZE.col; sh.uniforms.uShadeCol = HAZE.shade; }
+  function waterUniforms(sh) { sh.uniforms.uTime = WATER.time; sh.uniforms.uSun = WATER.sunDir; sh.uniforms.uHz = WATER.hz; sh.uniforms.uZn = WATER.zn; sh.uniforms.hazeMap = HAZE.map; sh.uniforms.uHazeCol = HAZE.col; sh.uniforms.uShadeCol = HAZE.shade; sh.uniforms.uWaveMap = { value: waveTex }; }
 
   // Colour grade for the photo ground: the photo already carries real sunlight and shadow, so show it at its own
   // brightness, keep only half of the 3D terrain shading (enough to read slopes, not the plastic sheen), then a
