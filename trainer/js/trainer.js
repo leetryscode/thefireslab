@@ -3092,15 +3092,21 @@ void main(){
         sol: { R: o.R, pts: o.pts.map(([t, x, y]) => ({ t, x, y })) }, impacts: [], splash: true, endT: Math.max(o.t0, ...o.volEnd), arc: null, shells: [] };
       missions.push(m); buildArc(m);
     }
+    const shellGeo = new THREE.SphereGeometry(1, 8, 6), shellMat = new THREE.MeshBasicMaterial({ color: 0xffe2a8, depthTest: false });
     function buildArc(m) {
       const pts = []; const tmp = new THREE.Vector3();
       for (let i = 0; i <= 128; i++) pts.push(arcPoint(m, i / 128, tmp).clone());
       m.arc = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xffc46b, transparent: true, opacity: 0.7, depthTest: false }));
       m.arc.renderOrder = 9; m.arc.visible = arcsOn; arcGroup.add(m.arc);
       for (let k = 0; k < m.per; k++) {
-        const s = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffe2a8, depthTest: false }));
+        const s = new THREE.Mesh(shellGeo, shellMat);
         s.renderOrder = 11; s.visible = false; arcGroup.add(s); m.shells.push(s);
       }
+    }
+    function dropMissionGfx(m) {
+      if (m.arc) { arcGroup.remove(m.arc); m.arc.geometry.dispose(); m.arc.material.dispose(); m.arc = null; }
+      for (const s of m.shells) arcGroup.remove(s);
+      m.shells.length = 0;
     }
 
     // ---- bursts (rebuilt 2026-11-14): pooled particles animated on the GPU from sim time. Each particle is written once, when
@@ -3285,16 +3291,20 @@ void main(){
       simT += dt * speed; $('clock').textContent = fmt(simT);
       tickHeld();
       for (const m of missions) {
+        if (m.done) continue;
         if (!m.splash && simT >= m.t0 + m.tof - 5) { m.splash = true; log(`M${m.id} SPLASH`, { k: 'splash' }); }
         m.impacts.forEach((i, k) => { if (!i.done && simT >= i.t) { i.done = true; burst(i, m); for (const f of impactFns) f(i, m, k); } });
-        for (let k = 0; k < m.per; k++) {
+        for (let k = 0; k < m.shells.length; k++) {
           const f = (simT - (m.t0 + k * m.iv)) / m.tof, s = m.shells[k];
           s.visible = arcsOn && f > 0 && f < 1 && simT < m.volEnd[k];
           if (s.visible) { arcPoint(m, f, tmpV); s.position.copy(tmpV); const d = camera.position.distanceTo(tmpV) * 0.004; s.scale.setScalar(Math.max(2, d)); }
         }
-        if (m.arc && simT > m.endT + 20 && m.net) { arcGroup.remove(m.arc); m.arc.geometry.dispose(); m.arc = null; continue; }   // a student's copy: no log
-        if (m.arc && simT > m.endT + 20) { arcGroup.remove(m.arc); m.arc.geometry.dispose(); m.arc = null; const nb = m.impacts.filter(i => i.what === 'building').length, nt = m.impacts.filter(i => i.what === 'terrain').length;
-          log(`M${m.id} rounds complete, ${m.impacts.length} rds, ${m.struck || 0} struck` + (m.civ ? ` (${m.civ} civilian)` : '') + (nb ? `, ${nb} hit buildings` : '') + (nt ? `, ${nt} hit terrain` : '')); }
+        if (simT > m.endT + 20) {
+          dropMissionGfx(m); m.done = true;
+          if (m.net) continue;   // a student's copy: no log
+          const nb = m.impacts.filter(i => i.what === 'building').length, nt = m.impacts.filter(i => i.what === 'terrain').length;
+          log(`M${m.id} rounds complete, ${m.impacts.length} rds, ${m.struck || 0} struck` + (m.civ ? ` (${m.civ} civilian)` : '') + (nb ? `, ${nb} hit buildings` : '') + (nt ? `, ${nt} hit terrain` : ''));
+        }
       }
       tickQuick();
       animateFx();
