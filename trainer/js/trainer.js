@@ -10,10 +10,17 @@
     const steps = { terrain: 'Terrain', imagery: 'Imagery', city: 'City and sight lines',
       roads: 'Street network', friendly: 'Friendly positions', warm: 'First frames' };
     const rows = {}, times = {}, after = [];
-    // Defer large model downloads with stand-ins. Aircraft and boats without
-    // placeholders still load immediately.
-    let startModels, paintDeadline = 0;
+    // Defer large model downloads with stand-ins. Aircraft without placeholders
+    // still load immediately; large models wait until the ground composite finishes.
+    let startModels, settleGround, groundTimer = 0, paintDeadline = 0;
     const mapReady = new Promise(resolve => { startModels = resolve; });
+    const groundSettled = new Promise(resolve => { settleGround = resolve; });
+    const modelsReady = mapReady.then(() => groundSettled);
+    function groundDone() {
+      clearTimeout(groundTimer);
+      if (!('ground' in times)) times.ground = Math.round(performance.now());
+      settleGround();
+    }
     let finished = false, failed = false, slow = false, frames = 0, smooth = 0;
     const locked = [...document.body.children].filter(el =>
       el !== box && el !== welcome && el.tagName !== 'SCRIPT' && !el.inert);
@@ -47,7 +54,10 @@
       if (finished || failed || k in times) return;
       times[k] = Math.round(performance.now());
       rows[k].className = 'ok'; rows[k].textContent = 'OK'; progress();
-      if ((k === 'city' && 'roads' in times) || (k === 'roads' && 'city' in times)) startModels();
+      if ((k === 'city' && 'roads' in times) || (k === 'roads' && 'city' in times)) {
+        startModels();
+        if (!('ground' in times)) groundTimer = setTimeout(groundDone, 2500);
+      }
     }
     function fail(message, key) {
       if (finished || failed) return;
@@ -61,7 +71,7 @@
       retry.hidden = false; retry.focus();
     }
     return {
-      done: mark, times, mapReady,
+      done: mark, times, mapReady, modelsReady, groundDone,
       // Only cover an in-progress local decode, never wait for the optional
       // download. The cap can skip paint, never the map or first renders.
       decodingGround(active) { paintDeadline = active ? performance.now() + 1500 : 0; },
@@ -1879,7 +1889,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       const d = await city;
       if (!Array.isArray(d.b) || !d.b.length || !Array.isArray(d.t) || d.t.length % 4) throw new Error('Invalid city data');
       mask.then(installMask).catch(e => console.warn('Mask unavailable', e));
-      surface.then(installGround).catch(e => console.warn('Ground paint unavailable', e));
+      surface.then(installGround).catch(e => console.warn('Ground paint unavailable', e)).finally(() => BOOT.groundDone());
       const t0 = performance.now();
       [OB, OT] = await Promise.all([grid(d.ob), grid(d.ot)]);
       d.ob = d.ot = '';
@@ -4079,7 +4089,7 @@ void main(){
     const asked = new Set();
     async function needModel(t) {
       if (asked.has(t) || !MODELS[t] || !THREE.GLTFLoader) return; asked.add(t);
-      await BOOT.mapReady;
+      await BOOT.modelsReady;
       new THREE.GLTFLoader().load(MODELS[t].url, gl => {
         if (VT[t].foot) { gl.scene.traverse(o => { if (o.isMesh) foot.setModel(o.geometry); }); return; }
         tmpl[t] = gl.scene;
@@ -5443,9 +5453,9 @@ void main(){
     async function loadModels() {
       modelsStarted = true;
       if (!THREE.GLTFLoader) return;
+      await BOOT.modelsReady;
       await loadBoat();
       if (LITE) return;                          // lite: cars use untextured silhouettes (30 textured models cost too much memory on a phone)
-      await BOOT.mapReady;
       // one at a time, in the background: 30 small files; cars use silhouettes until their model arrives
       const loader = new THREE.GLTFLoader();
       for (let mi = 0; mi < specs.length; mi++) {
