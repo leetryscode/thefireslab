@@ -1,5 +1,10 @@
 Vehicle model credits (FiST Trainer)
 
+LITE variants in data/lite/ (2026-12-28): m01–m06, m12, m14–m17 and m19
+use smaller embedded JPEG textures. Geometry, materials and attribution are
+unchanged. Each variant is subject to the same licence and restrictions as
+the corresponding model below. For use within this trainer only.
+
 data/m05.bin (Engineering vehicle placeholder)
 "Boxer AFV (Engineering, HMG)" (https://skfb.ly/pLV67) by 42manako is licensed under
 Creative Commons Attribution-NonCommercial 4.0 (http://creativecommons.org/licenses/by-nc/4.0/).
