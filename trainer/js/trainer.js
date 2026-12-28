@@ -4086,15 +4086,27 @@ void main(){
       farMesh.count = n; sendInst(farMesh);
     }
     // models load on first use (perf/memory, 2026-11-03): a type's file is fetched when a group first contains it
-    const asked = new Set();
+    const asked = new Set(), modelQueue = [], MODEL_CONCURRENCY = 2;
+    let modelActive = 0;
+    function pumpModels() {
+      while (modelActive < MODEL_CONCURRENCY && modelQueue.length) {
+        const t = modelQueue.shift();
+        modelActive++;
+        new Promise((res, rej) => new THREE.GLTFLoader().load(MODELS[t].url, res, undefined, rej))
+          .then(gl => {
+            if (VT[t].foot) { gl.scene.traverse(o => { if (o.isMesh) foot.setModel(o.geometry); }); return; }
+            tmpl[t] = gl.scene;
+            for (const [, v] of view.g) for (const c of v.meshes) if (c.userData.t === t) { c.clear(); c.add(makeBody(t)); }
+          })
+          .catch(e => console.warn('Vehicle model failed to load; keeping boxes:', t, e))
+          .finally(() => { modelActive--; pumpModels(); });
+      }
+    }
     async function needModel(t) {
       if (asked.has(t) || !MODELS[t] || !THREE.GLTFLoader) return; asked.add(t);
       await BOOT.modelsReady;
-      new THREE.GLTFLoader().load(MODELS[t].url, gl => {
-        if (VT[t].foot) { gl.scene.traverse(o => { if (o.isMesh) foot.setModel(o.geometry); }); return; }
-        tmpl[t] = gl.scene;
-        for (const [, v] of view.g) for (const c of v.meshes) if (c.userData.t === t) { c.clear(); c.add(makeBody(t)); }
-      }, undefined, e => console.warn('Vehicle model failed to load; keeping boxes:', t, e));
+      modelQueue.push(t);
+      pumpModels();
     }
     // ---- soldiers (Lee, 2026-11-04): one instanced mesh for all of them, so hundreds cost one draw call. Rebuilt each tick.
     const foot = (() => {
