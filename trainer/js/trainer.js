@@ -1431,16 +1431,21 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
       const arenaWall = { arcade: [233, 219, 189], drum: [125, 147, 147], cap: [140, 148, 143] };
       const arenaRoof = { arcade: [165, 160, 143], drum: [203, 201, 188], cap: [156, 156, 146] };
       const signature = { [CAPITOL]: [237, 220, 190], [BANK]: [226, 211, 182], [RAINBOW]: [248, 244, 229] };
+      const fit = (a, n) => a.length === n ? a : a.slice(0, n);
       for (const [key, list] of sq) {
         const [kx, kz] = key.split(',').map(Number), ox = kx * 10000, oz = kz * 10000;   // mesh origin, dm
-        let nw = 0, nwi = 0, nr = 0, nri = 0, ne = 0;
-        for (const b of list) for (const r of b.rings) {
-          const n = r.length / 2; nw += n * 4 + n; nwi += n * 6 + (n + 2) * 3; nr += n; nri += (n + 2) * 3; ne += n * 2;
+        let nw = 0, nwi = 0, nrr = 0, nrri = 0, nrt = 0, nrti = 0, ne = 0;
+        for (const b of list) {
+          const tall = b.top - b.base > TALL;
+          for (const r of b.rings) {
+            const n = r.length / 2; nw += n * 4; nwi += n * 6; ne += n * 2;
+            if (tall) { nrt += n; nrti += (n + 2) * 3; } else { nrr += n; nrri += (n + 2) * 3; }
+          }
         }
         const pos = new Int16Array(nw * 3), colr = new Uint8Array(nw * 3), fac = new Int16Array(nw * 3), ind = new Uint32Array(nwi);
         // roofs: two sets, RR (normal: Plain or Photo) and RT (over 40 m: always Plain, towers lean in the photo)
-        const mkR = () => ({ pos: new Int16Array(nr * 3), uv: new Float32Array(nr * 2), col: new Uint8Array(nr * 3), ind: new Uint32Array(nri), v: 0, q: 0 });
-        const RR = mkR(), RT = mkR();
+        const mkR = (nv, ni) => ({ pos: new Int16Array(nv * 3), uv: new Float32Array(nv * 2), col: new Uint8Array(nv * 3), ind: new Uint32Array(ni), v: 0, q: 0 });
+        const RR = mkR(nrr, nrri), RT = mkR(nrt, nrti);
         let v = 0, q = 0;
         const epos = new Int16Array(ne * 3); let e = 0;
         for (const b of list) {
@@ -1548,29 +1553,29 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
           for (const t of tris) { A.ind.set([s0 + t[0], s0 + t[2], s0 + t[1]], A.q); A.q += 3; }
         }
         const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.BufferAttribute(pos.subarray(0, v * 3), 3));
-        g.setAttribute('color', new THREE.BufferAttribute(colr.subarray(0, v * 3), 3, true));
-        g.setAttribute('fac', new THREE.BufferAttribute(fac.subarray(0, v * 3), 3));
-        g.setIndex(new THREE.BufferAttribute(ind.subarray(0, q), 1));
+        g.setAttribute('position', new THREE.BufferAttribute(fit(pos, v * 3), 3));
+        g.setAttribute('color', new THREE.BufferAttribute(fit(colr, v * 3), 3, true));
+        g.setAttribute('fac', new THREE.BufferAttribute(fit(fac, v * 3), 3));
+        g.setIndex(new THREE.BufferAttribute(fit(ind, q), 1));
         g.computeBoundingSphere();
         const m = new THREE.Mesh(g, wallMat); m.scale.setScalar(0.1); m.position.set(ox / 10, 0, oz / 10);
         bGrp.add(m);
         for (const [A, tall] of [[RR, false], [RT, true]]) {
           if (!A.v) continue;
           const rg = new THREE.BufferGeometry();
-          rg.setAttribute('position', new THREE.BufferAttribute(A.pos.subarray(0, A.v * 3), 3));
-          rg.setAttribute('uv', new THREE.BufferAttribute(A.uv.subarray(0, A.v * 2), 2));
-          rg.setAttribute('color', new THREE.BufferAttribute(A.col.subarray(0, A.v * 3), 3, true));
+          rg.setAttribute('position', new THREE.BufferAttribute(fit(A.pos, A.v * 3), 3));
+          rg.setAttribute('uv', new THREE.BufferAttribute(fit(A.uv, A.v * 2), 2));
+          rg.setAttribute('color', new THREE.BufferAttribute(fit(A.col, A.v * 3), 3, true));
           const nrm = new Int8Array(A.v * 3); for (let k = 0; k < A.v; k++) nrm[k * 3 + 1] = 127;
           rg.setAttribute('normal', new THREE.BufferAttribute(nrm, 3, true));
-          rg.setIndex(new THREE.BufferAttribute(A.ind.subarray(0, A.q), 1));
+          rg.setIndex(new THREE.BufferAttribute(fit(A.ind, A.q), 1));
           rg.computeBoundingSphere();
           const rm = new THREE.Mesh(rg, tall || roofStyle === 'plain' ? plainMat : roofMat); rm.scale.setScalar(0.1); rm.position.set(ox / 10, 0, oz / 10);
           if (!tall) rm.userData = { roofStyle: true, plain: plainMat, photo: roofMat };
           bGrp.add(rm);
         }
         if (e) {
-          const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.BufferAttribute(epos.subarray(0, e * 3), 3));
+          const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.BufferAttribute(fit(epos, e * 3), 3));
           eg.computeBoundingSphere();
           const em = new THREE.LineSegments(eg, rimMat); em.scale.setScalar(0.1); em.position.set(ox / 10, 0, oz / 10); bGrp.add(em);
         }
