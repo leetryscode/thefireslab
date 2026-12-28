@@ -5765,7 +5765,25 @@ void main(){
     }
     // overlays: thick lines (friendly blue for flight paths, gold for the camera), all hidden from the feeds
     function polyline(pts, color, loop, width, o) { const l = fatLine(pts, fatMat(color, width || 3, o), loop); l.renderOrder = 11; ui.add(l); return l; }
-    function setLine(l, pts, loop) { const a = []; for (const p of loop ? [...pts, pts[0]] : pts) a.push(p.x, p.y, p.z); l.geometry.dispose(); l.geometry = new THREE.LineGeometry(); l.geometry.setPositions(a); l.computeLineDistances(); }
+    function setLine(l, pts, loop) {
+      const segs = loop ? pts.length : pts.length - 1, g = l.geometry;
+      const sAttr = g && g.attributes.instanceStart, dAttr = g && g.attributes.instanceDistanceStart;
+      if (segs > 0 && sAttr && sAttr.data && sAttr.data.array.length === segs * 6) {
+        const arr = sAttr.data.array, darr = dAttr && dAttr.data && dAttr.data.array.length === segs * 2 ? dAttr.data.array : null;
+        let dist = 0;
+        for (let i = 0; i < segs; i++) {
+          const a = pts[i], b = pts[(i + 1) % pts.length], o = i * 6;
+          arr[o] = a.x; arr[o + 1] = a.y; arr[o + 2] = a.z; arr[o + 3] = b.x; arr[o + 4] = b.y; arr[o + 5] = b.z;
+          if (darr) { darr[i * 2] = dist; dist += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z); darr[i * 2 + 1] = dist; }
+        }
+        sAttr.data.needsUpdate = true;
+        if (darr) dAttr.data.needsUpdate = true;
+        g.computeBoundingBox(); g.computeBoundingSphere();
+        return;
+      }
+      const a = []; for (const p of loop ? [...pts, pts[0]] : pts) a.push(p.x, p.y, p.z);
+      l.geometry.dispose(); l.geometry = new THREE.LineGeometry(); l.geometry.setPositions(a); l.computeLineDistances();
+    }
     function dropObj(o) { if (!o) return; if (o.isLine2) return dropFat(o); ui.remove(o); models.remove(o); o.geometry && o.geometry.dispose(); o.material && o.material.dispose && o.material.dispose(); }
     function footFill() {
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(12), 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
