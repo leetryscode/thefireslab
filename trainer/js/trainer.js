@@ -1133,7 +1133,7 @@ vec3 gradeGround(vec3 base, vec3 lit){
     covEl.appendChild(cap);
   }
   function runViewshed() {
-    if (!VS.op) { vsMesh.visible = false; covEl.textContent = ''; return; }
+    if (!VS.op) { vsMesh.visible = false; covEl.textContent = ''; viewshed.buf = null; return; }
     const p = toLocal(VS.op.e, VS.op.n), t0 = performance.now();
     viewshed(p.x, p.z, VS.eye, VS.tgt, VS.range);
     window.__vsMs = performance.now() - t0;
