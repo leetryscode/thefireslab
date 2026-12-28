@@ -344,6 +344,28 @@ void main(){
       render(scene, camera) { renderer.setRenderTarget(rt); renderer.render(scene, camera); renderer.setRenderTarget(null); renderer.render(sc, cam); }
     };
   })();
+  let glLost = false, glNotice = null;
+  function hideGlNotice() { if (glNotice) { glNotice.remove(); glNotice = null; } }
+  function showGlNotice() {
+    if (glNotice) return;
+    const n = document.createElement('div'); n.id = 'gl-lost'; n.setAttribute('role', 'alert'); n.setAttribute('aria-live', 'assertive');
+    const b = document.createElement('b'); b.textContent = '3D graphics paused (WebGL context lost).';
+    const p = document.createElement('p'); p.textContent = 'The browser released the 3D view. Waiting for graphics to restore — your session is still open. You can wait or reload manually.';
+    const row = document.createElement('div'); row.className = 'gl-act';
+    const rel = document.createElement('button'); rel.type = 'button'; rel.textContent = 'Reload Sandbox'; rel.addEventListener('click', () => location.reload());
+    const dis = document.createElement('button'); dis.type = 'button'; dis.textContent = 'Dismiss'; dis.addEventListener('click', hideGlNotice);
+    row.append(rel, dis); n.append(b, p, row); document.body.appendChild(n); glNotice = n;
+  }
+  canvas.addEventListener('webglcontextlost', e => {
+    e.preventDefault(); glLost = true; console.warn('WebGL context lost');
+    if (!BOOT.times.shown) BOOT.fail('Graphics were interrupted during startup. Retry loading.', 'warm');
+    else showGlNotice();
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    glLost = false; console.info('WebGL context restored');
+    hideGlNotice();
+    if (FXAA) FXAA.resize();
+  });
   function liteNote() {                      // shown once the scene is up (a slow phone could otherwise miss it during loading)
     if (!LITE) return;
     const n = document.createElement('div'); n.id = 'lite-note'; n.setAttribute('role', 'status');
@@ -7962,15 +7984,17 @@ void main(){
     if (!obs) { navTick(dt); controls.update(); } else obsTick(dt); reticleTick(); sky.position.copy(camera.position); WATER.time.value = now / 1000;
     const cams = [camera, ...UAS.feedCams()];
     PERF.time('trees', () => { CITY.treeTick(cams); GROUND.update(cams); OPFOR.farTick(cams); });
-    PERF.time('feeds', () => UAS.renderFeeds());
-    const veiled = STUDENT && !obs ? studentVeil() : null;     // the student's map hides what only the sensors may show
-    PERF.time('render', () => {
-      if (UAS.feedCovers()) { /* a full-screen in-page feed (phones) hides the main view: don't draw it */ }
-      else if (quadRender()) { /* the sUAS feed: hazed, and broken up past Q_CLEAR (QFX) */ }
-      else if (obs && camOP && camIR) { renderer.render(scene, camera); UAS.irOver(camera); }   // a camera OP in IR: straight to screen, so the hot pass keeps the depth
-      else if (FXAA) FXAA.render(scene, camera); else renderer.render(scene, camera);
-    });
-    if (veiled) for (const [o, v] of veiled) o.visible = v;
+    if (!glLost) {
+      PERF.time('feeds', () => UAS.renderFeeds());
+      const veiled = STUDENT && !obs ? studentVeil() : null;     // the student's map hides what only the sensors may show
+      PERF.time('render', () => {
+        if (UAS.feedCovers()) { /* a full-screen in-page feed (phones) hides the main view: don't draw it */ }
+        else if (quadRender()) { /* the sUAS feed: hazed, and broken up past Q_CLEAR (QFX) */ }
+        else if (obs && camOP && camIR) { renderer.render(scene, camera); UAS.irOver(camera); }   // a camera OP in IR: straight to screen, so the hot pass keeps the depth
+        else if (FXAA) FXAA.render(scene, camera); else renderer.render(scene, camera);
+      });
+      if (veiled) for (const [o, v] of veiled) o.visible = v;
+    }
     BOOT.frame(now - lastFrameStart); PERF.frame(now - lastFrameStart); lastFrameStart = now; lastFrameAt = performance.now();
     PERF.time('labels', () => {
       MAPGRID.tick();

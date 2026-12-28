@@ -471,6 +471,16 @@ a.tb-name:hover { color: var(--brass); }
   font: 14px/1.45 var(--font-body); box-shadow: 0 8px 24px rgba(0, 0, 0, .45); cursor: pointer; }
 #lite-note b { color: var(--brass); font-family: var(--font-head); letter-spacing: .04em; font-size: 15px; }
 #lite-note .x { display: block; margin-top: 6px; font-size: 12px; color: var(--dim); }
+/* runtime WebGL context-loss recovery notice (manual reload only) */
+#gl-lost { position: fixed; z-index: 60; left: 50%; top: calc(var(--tb-h, 56px) + 12px); transform: translateX(-50%); box-sizing: border-box; width: min(440px, calc(100% - 24px));
+  background: rgba(24, 18, 16, 0.95); border: 1px solid #d97a54; border-radius: 6px; padding: 12px 14px; color: var(--ink);
+  font: 14px/1.45 var(--font-body); box-shadow: 0 8px 24px rgba(0, 0, 0, .55); }
+#gl-lost b { display: block; color: #ffb6a0; font-family: var(--font-head); letter-spacing: .04em; font-size: 15px; margin-bottom: 4px; }
+#gl-lost p { margin: 0 0 10px; font-size: 13px; color: var(--ink); }
+#gl-lost .gl-act { display: flex; gap: 8px; }
+#gl-lost button { font: 600 12px/1 var(--font-head); letter-spacing: .05em; text-transform: uppercase; padding: 6px 11px; border-radius: 4px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+#gl-lost button:first-child { border-color: var(--brass); color: var(--brass); }
 @media (max-width: 640px) { #br-dock { bottom: calc(52px + env(safe-area-inset-bottom, 0px)); } #rules-btn { font-size: 11px; padding: 4px 9px; } #perf { bottom: calc(88px + env(safe-area-inset-bottom, 0px)); font-size: 10px; } }
 
 /* ---- Student screen (?role=student; multiplayer plan, Trainer/notes/trainer-multiplayer.md).
