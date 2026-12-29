@@ -3472,7 +3472,7 @@ void main(){
     const LAND = ['zbd', 'ztd', 'ztz96', 'eng', 'fuel', 'plz', 'hq17', 'inf'], SHIPS = ['lcu', 'roro', 'type075', 'type071', 'type055', 'type052d', 'type054a'];
     const KEY = STORE.opfor;                               // v1 (straight-line test routes) dropped 2026-11-02
     try { localStorage.removeItem('fist-trainer-opfor-v1'); } catch (e) {}
-    let groups = [], sel = null, editing = false, nextId = 1, selPt = -1, showEnemy = true, showRoutes = true, showSyms = true;   // showSyms: Display → Enemy symbols (Lee, 2026-11-15)
+    let groups = [], sel = null, editing = false, nextId = 1, selPt = -1, showEnemy = true, showRoutes = false, showSyms = true;   // showRoutes off at start (Lee, 2026-12-29): the default scenario's lines hide the landing. Edit route turns them back on. showSyms: Display → Enemy symbols (Lee, 2026-11-15)
     const simT = () => FIRES.debug.simT;
     const fmt = s => { s = Math.max(0, Math.round(s)); return 'T+' + String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
     const parseT = v => { const m = String(v).trim().replace(/^T\+/i, '').match(/^(\d+)(?::(\d{1,2}))?$/); return m ? (+m[1]) * 60 + (m[2] !== undefined ? +m[2] : 0) : null; };
