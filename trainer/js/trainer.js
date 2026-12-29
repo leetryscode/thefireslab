@@ -184,13 +184,11 @@
     }
     return inside;
   }
-  // ---- TRIM (Lee, 2026-11-10): the map's outer edge. Outside the photo (the NW corner, the far E and SE) the land is bare
-  //      relief. It stays land (sinking it into the sea drew a false coast and made Oahu look like a small island), but past
-  //      a ragged line just inside the photo's edge it is 'false land': darkened as if under cloud shadow (SHADE_*) with a
-  //      haze over the line (HAZE_*). Only the last ~1.5 km at the grid's own border slopes down to sea level, display only (BORDER), so
-  //      no cut wall stands at the rectangle's edge, and the shadow there deepens to the sea's colour.
-  //      EDGE: 1 = in play, 0 = deep in the false land. TRIM_IN: how far inside the photo's edge the line sits on average (m);
-  //      TRIM_BAND: width of the change; TRIM_NOISE: how ragged the line is (+- m).
+  // ---- TRIM (Lee, 2026-11-10; crop mock 2026-12-28): the map's outer edge. Outside the photo (the NW corner, the far E
+  //      and SE) the land is bare relief. Past a ragged line just inside the photo's edge the display sinks that land to
+  //      sea level and draws it as open sea, so the grey false land ends on the same fade as the photo. Rules still use
+  //      the real heights. EDGE: 1 = in play, 0 = deep in the false land. TRIM_IN: how far inside the photo's edge the
+  //      line sits on average (m); TRIM_BAND: width of the change; TRIM_NOISE: how ragged the line is (+- m).
   const TRIM_IN = 120, TRIM_BAND = 650, TRIM_NOISE = 320, BORDER_BAND = 1200;
   let trimNoise = null;               // the trim's ragged-edge noise, reused by the haze
   const EDGE = new Float32Array(NX * NY).fill(1), HG = new Float32Array(NX * NY);
@@ -216,7 +214,8 @@
       BORDER[i] = t * t * (3 - 2 * t);
       if (dm[i] < 0) continue;
       LAND0[i] = 1;
-      HG[i] = H[i] * BORDER[i];                 // display only: H (rules, water mask) keeps the real height, or flat land there reads as water
+      const sink = EDGE[i] >= 0.98 ? 1 : Math.max(0, (EDGE[i] - 0.75) / 0.23);   // drop the cut land to sea level once the fade has taken it
+      HG[i] = H[i] * BORDER[i] * sink;         // display only: H (rules, water mask) keeps the real height
     }
   }
   const edgeAt = (x, z) => { const c = Math.round((x + HW) / CELL - 0.5), r = Math.round((z + HH) / CELL - 0.5); return c < 0 || r < 0 || c >= NX || r >= NY ? 0 : EDGE[r * NX + c]; };
@@ -228,6 +227,14 @@
     const c0 = Math.floor(c), r0 = Math.floor(r), c1 = Math.min(c0 + 1, NX - 1), r1 = Math.min(r0 + 1, NY - 1);
     const fc = c - c0, fr = r - r0;
     const a = H[r0 * NX + c0], b = H[r0 * NX + c1], d = H[r1 * NX + c0], e = H[r1 * NX + c1];
+    return (a * (1 - fc) + b * fc) * (1 - fr) + (d * (1 - fc) + e * fc) * fr;
+  }
+  function groundAt(x, z) {             // display height: cropped false land sits at sea level
+    const c = (x + HW) / CELL - 0.5, r = (z + HH) / CELL - 0.5;
+    if (c < 0 || r < 0 || c > NX - 1 || r > NY - 1) return 0;
+    const c0 = Math.floor(c), r0 = Math.floor(r), c1 = Math.min(c0 + 1, NX - 1), r1 = Math.min(r0 + 1, NY - 1);
+    const fc = c - c0, fr = r - r0;
+    const a = HG[r0 * NX + c0], b = HG[r0 * NX + c1], d = HG[r1 * NX + c0], e = HG[r1 * NX + c1];
     return (a * (1 - fc) + b * fc) * (1 - fr) + (d * (1 - fc) + e * fc) * fr;
   }
 
@@ -530,11 +537,10 @@ vec3 waterShade(vec3 base, vec3 P, float foam){
     g.putImageData(out, 0, 0);
     const t = new THREE.CanvasTexture(c); t.minFilter = THREE.LinearFilter; return t;
   })();
-  // ---- SHADOW + HAZE (Lee, 2026-11-10): how the false land looks. hazeTex R = haze, a soft patchy veil in the horizon
+  // ---- SHADOW + HAZE (Lee, 2026-11-10; crop mock 2026-12-28): hazeTex R = haze, a soft patchy veil in the horizon
   //      colour over the line where play ends (spreads onto the water beside it, thins inland, gone before the grid's edge);
-  //      G = shadow: land past the line darkened and greyed, and near the grid's border (land or water) the same open sea
-  //      as beyond it, so the rectangle never shows; B = land flag (only land is darkened). Display only.
-  const SHADE_CUT = 0.72, SHADE_BORDER = 0.96;   // shadow strength past the line, and at the grid's border (where it meets the sea)
+  //      G = how far the false land has become open sea, so the grey land ends on the fade; B = land flag. Display only.
+  const SHADE_CUT = 0.72, SHADE_BORDER = 0.96;   // kept for the border mix; the crop uses EDGE to reach the sea
   const HAZE_MAX = 0.55, HAZE_SEA = 26, HAZE_LAND = 0.35;   // HAZE_SEA: spread off the cut, px of 10 m (blur); HAZE_LAND: how far it reaches inland (EDGE)
   const hazeTex = (() => {
     const c = document.createElement('canvas'); c.width = NX; c.height = NY; const g = c.getContext('2d');
@@ -554,7 +560,8 @@ vec3 waterShade(vec3 base, vec3 P, float foam){
       let v = sea * land * rim * rim * (3 - 2 * rim);
       if (v > 0.003) v *= 0.55 + 0.75 * trimNoise(x, z);                                                // patchy, not a painted band
       v = Math.min(1, v);
-      const sh = Math.max(LAND0[i] ? SHADE_CUT * (1 - EDGE[i]) : 0, SHADE_BORDER * (1 - BORDER[i]));   // shadow over the false land; open sea at the border (land or water)
+      const crop = EDGE[i] < 0.75 ? 1 : Math.min(1, (1 - EDGE[i]) / 0.25);   // hide the port photo as soon as the trim drops the city
+      const sh = Math.max(SHADE_BORDER * crop, SHADE_BORDER * (1 - BORDER[i]));
       bd[i * 4] = Math.round(255 * v); bd[i * 4 + 1] = Math.round(255 * sh); bd[i * 4 + 2] = LAND0[i] ? 255 : 0;   // B: land, so only land is darkened bd[i * 4 + 3] = 255;
     }
     bg.putImageData(B, 0, 0);
@@ -565,12 +572,11 @@ vec3 waterShade(vec3 base, vec3 P, float foam){
   const HAZE_GLSL = `
 uniform sampler2D hazeMap; uniform vec3 uHazeCol; uniform vec3 uShadeCol;
 vec2 hazeUv(vec3 P){ return vec2(P.x / ${(NX - 1) * CELL}.0 + 0.5, 0.5 - P.z / ${(NY - 1) * CELL}.0); }
-vec3 shadeOver(vec3 c, vec3 P){      // the false land: land in deep shadow; at the grid's border it becomes the same open sea as beyond
+vec3 shadeOver(vec3 c, vec3 P){      // past the fade the cut land and harbour photo become the same open sea as beyond the grid
   vec4 m = texture2D(hazeMap, hazeUv(P)); float k = m.g;
-  vec3 dim = mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), 0.6) * 0.42;
-  c = mix(c, dim, min(1.0, k / ${SHADE_CUT}) * m.b);
-  float kb = smoothstep(${SHADE_CUT}, ${SHADE_BORDER}, k);
-  return kb > 0.001 ? mix(c, waterShade(uShadeCol, P, 0.0), kb) : c;
+  float kb = smoothstep(0.12, 0.48, k);
+  vec3 sea = waterShade(uShadeCol, P, 0.0);
+  return kb > 0.992 ? sea : (kb > 0.001 ? mix(c, sea, kb) : c);
 }
 vec3 hazeOver(vec3 c, vec3 P){       // world position -> haze grid; past the grid's edge it carries on and dies away over ~500 m
   vec2 h = vec2(${(NX - 1) * CELL / 2}.0, ${(NY - 1) * CELL / 2}.0);
@@ -779,17 +785,17 @@ vec3 gradeGround(vec3 base, vec3 lit){
       const a = pts[k], b = pts[k + 1], L = Math.hypot(b.x - a.x, b.z - a.z), n = Math.max(1, Math.ceil(L / step));
       for (let j = 0; j < n; j++) {
         const t = j / n, x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
-        out.push(new THREE.Vector3(x, heightAt(x, z) * ex + lift, z));
+        out.push(new THREE.Vector3(x, groundAt(x, z) * ex + lift, z));
       }
     }
-    const l = pts[pts.length - 1]; out.push(new THREE.Vector3(l.x, heightAt(l.x, l.z) * ex + lift, l.z));
+    const l = pts[pts.length - 1]; out.push(new THREE.Vector3(l.x, groundAt(l.x, l.z) * ex + lift, l.z));
     return out;
   }
   function clear(g) { while (g.children.length) { const o = g.children.pop(); o.geometry && o.geometry.dispose(); o.material && o.material.dispose(); } }
 
   function buildGrid() {                 // 1 km lines over the play area: land, sea and the open sea beyond the grid
     clear(groups.grid);
-    const pts = [], sea = [], keep = (x, z) => edgeAt(x, z) > 0.75 || heightAt(x, z) <= 0;   // not over the hazy edge band
+    const pts = [], sea = [], keep = (x, z) => edgeAt(x, z) > 0.75 || heightAt(x, z) <= 0 || edgeAt(x, z) < 0.75;   // play land, real sea, and the cropped cut
     const E0 = CE + PLAY.x0, E1 = CE + PLAY.x1, N0 = CN - PLAY.z1, N1 = CN - PLAY.z0;
     // perf (2026-11-16): draped every 10 m the grid was ~280k segments and cost ~6 ms of GPU a frame, mostly over flat sea.
     // Each run is simplified so a line bends only where the ground does: a point is dropped while the straight line from
@@ -811,7 +817,7 @@ vec3 gradeGround(vec3 base, vec3 lit){
       for (let k = 0; k < v.length - 1; k++) {
         const x = (v[k].x + v[k + 1].x) / 2, z = (v[k].z + v[k + 1].z) / 2;
         if (!keep(x, z)) { flush(); continue; }
-        const c = heightAt(x, z) > 0;
+        const c = groundAt(x, z) > 0.4;
         if (run.length && c !== cls) flush();
         if (!run.length) run.push(v[k]);
         run.push(v[k + 1]); cls = c;
