@@ -1184,7 +1184,16 @@ vec3 gradeGround(vec3 base, vec3 lit){
   }
   function dropFat(o) { if (!o) return; o.parent && o.parent.remove(o); o.geometry && o.geometry.dispose(); if (o.material) { fatMats.delete(o.material); o.material.dispose(); } }
   let fitCoveringFeed = () => {};
-  function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); if (FXAA) FXAA.resize(); camera.aspect = w / h; camera.updateProjectionMatrix(); for (const m of fatMats) m.resolution.set(w, h); fitCoveringFeed(); }
+  const renderSize = new THREE.Vector2();
+  function resize() {
+    const w = innerWidth, h = innerHeight;
+    renderer.getSize(renderSize);
+    if (renderSize.x !== w || renderSize.y !== h) renderer.setSize(w, h, false);
+    if (FXAA) FXAA.resize();
+    camera.aspect = w / h; camera.updateProjectionMatrix();
+    for (const m of fatMats) m.resolution.set(w, h);
+    fitCoveringFeed();
+  }
   addEventListener('resize', resize); resize();
 
 
@@ -6581,7 +6590,7 @@ void main(){
       const pr = renderer.getPixelRatio();
       const cw = canvas.clientWidth || innerWidth, ch = canvas.clientHeight || innerHeight;
       const w = enlarge ? Math.max(FEED_W, cw) : cw, h = enlarge ? Math.max(FEED_H, ch) : ch;
-      if (w && h && (canvas.width !== Math.round(w * pr) || canvas.height !== Math.round(h * pr))) {
+      if (w && h && (canvas.width !== Math.floor(w * pr) || canvas.height !== Math.floor(h * pr))) {
         renderer.setSize(w, h, false); if (FXAA) FXAA.resize();
       }
     }
@@ -7736,9 +7745,12 @@ void main(){
     let sharp = false; try { sharp = localStorage.getItem(RES_KEY) === 'sharp'; } catch (e) {}
     let fixed = forced || (sharp ? MAX : null);
     let pr = renderer.getPixelRatio(), acc = 0, n = 0, t0 = performance.now(), last = 0;
-    function set(v) {
-      v = Math.round(v * 20) / 20; if (Math.abs(v - pr) < 0.01) return;
-      pr = v; renderer.setPixelRatio(v); resize(); PR_U.value = v; last = performance.now();
+    let pending = pr;
+    function set(v) { pending = Math.round(v * 20) / 20; }
+    function beforeDraw() {
+      // GPU samples arrive after drawing. Resize at the next frame's start so that same frame repaints the cleared buffer.
+      if (Math.abs(pending - pr) < 0.01) return;
+      pr = pending; renderer.setPixelRatio(pr); resize(); PR_U.value = pr; last = performance.now();
     }
     if (fixed) set(fixed);
     let hold = false;                                      // BENCH holds the scale still while it measures
@@ -7759,6 +7771,7 @@ void main(){
       else if (avg < lo && pr < MAX) set(Math.min(MAX, pr * 1.1));
     }
     return {
+      beforeDraw,
       gpu(ms) { judge(ms, GPU_HI, GPU_LO); },
       frame(ms, js) { judge(Math.max(0, ms - js), GAP_HI, GAP_LO); },
       label() { return pr.toFixed(2) + '×' + (forced ? ' fixed' : sharp ? ' sharp' : ' auto'); },
@@ -7769,7 +7782,7 @@ void main(){
         fixed = sharp ? MAX : null; if (sharp) { set(MAX); swellDetail.value = 1; }
         overloaded = spare = 0; acc = 0; n = 0; t0 = performance.now(); last = 0;
       },
-      set hold(v) { hold = v; }, setScale: set,
+      set hold(v) { hold = v; if (v) pending = pr; }, setScale: set,
       get pr() { return pr; }
     };
   })();
@@ -8285,6 +8298,7 @@ void main(){
   })();
   (function loop(now, once) {
     now = now || performance.now(); const dt = Math.max(0, Math.min(0.25, (now - lastT) / 1000)); lastT = Math.max(lastT, now);   // simStep may have run since this frame's timestamp
+    RES.beforeDraw();
     PERF.begin();
     PERF.time('fires', () => FIRES.tick(dt));
     PERF.time('opfor', () => OPFOR.tick());
