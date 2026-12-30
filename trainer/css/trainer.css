@@ -463,6 +463,11 @@ a.tb-name:hover { color: var(--brass); }
   background: rgba(18, 22, 16, 0.78); border: 1px solid var(--line); border-radius: 4px; padding: 6px 36px 6px 9px; pointer-events: none; }
 #perf { max-width: calc(100vw - 32px); box-sizing: border-box; overflow: hidden; }   /* narrow screens clip the long lines, never the X */
 #perf pre { margin: 0; font: inherit; white-space: pre; }
+#gpu-budget { margin: 0 26px 8px 0; }
+.budget-track { position: relative; height: 7px; margin-top: 4px; background: #39403d; }
+.budget-track i { display: block; width: var(--used); height: 100%; background: #85ae96; }
+.budget-track::after { content: ''; position: absolute; top: -2px; bottom: -2px; left: 50%; border-left: 2px solid #fff; }
+#gpu-budget.over .budget-track i { background: #e3a66f; }
 #perf-x { position: absolute; top: 4px; right: 4px; pointer-events: auto; }   /* the panel lets clicks through to the map; only the X takes them */
 
 /* lite (demo) mode notice on phones and tablets */

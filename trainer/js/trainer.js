@@ -388,14 +388,30 @@ void main(){
   // Daylight palette in display space. Water and edge haze mix in linear space before encoding.
   const HORIZON = 0xc4d6df, ZENITH = 0x467eb2;
   const SUN_POSITION = new THREE.Vector3(-6000, 7000, -4000);
+  const waterPreview = new URLSearchParams(location.search).get('water');
+  const hasSun = mode => ['sun', 'surf', 'swell'].includes(mode);
+  const hasFoam = mode => ['foam', 'surf', 'swell'].includes(mode);
+  const sunPreview = hasSun(waterPreview), foamPreview = hasFoam(waterPreview);
+  const swellDetail = { value: 1 };
   scene.background = new THREE.Color(HORIZON);
   scene.fog = new THREE.Fog(HORIZON, 12000, 55000);
+  const skyFragment = sunPreview => `uniform vec3 hz, zn, sunDir; varying vec3 vP;
+      void main() {
+        vec3 dir = normalize(vP);
+        vec3 color = mix(hz, zn, pow(max(dir.y, 0.0), 0.62));
+        ${sunPreview ? `
+        float alignment = dot(dir, sunDir);
+        float glow = smoothstep(0.94, 1.0, alignment);
+        color = mix(color, vec3(1.0, 0.93, 0.80), 0.64 * glow * glow * glow);
+        float disk = smoothstep(0.999941, 0.999981, alignment);
+        color = mix(color, vec3(1.0, 0.985, 0.93), disk);` : ''}
+        gl_FragColor = vec4(color, 1.0);
+      }`;
   const sky = new THREE.Mesh(new THREE.SphereGeometry(70000, 32, 16), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { hz: { value: new THREE.Color(HORIZON) }, zn: { value: new THREE.Color(ZENITH) } },
+    uniforms: { hz: { value: new THREE.Color(HORIZON) }, zn: { value: new THREE.Color(ZENITH) }, sunDir: { value: SUN_POSITION.clone().normalize() } },
     vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: 'uniform vec3 hz; uniform vec3 zn; varying vec3 vP; void main(){ float h = max(normalize(vP).y, 0.0);' +
-      ' gl_FragColor = vec4(mix(hz, zn, pow(h, 0.62)), 1.0); }'
+    fragmentShader: skyFragment(sunPreview)
   }));
   // Draw order (2026-11-04, perf): the renderer draws solid things nearest-first only within one material, so give the costly
   // full-screen surfaces a late turn and let them skip whatever is already in front: everything else, ground 1, sea 2, sky 3.
@@ -459,9 +475,14 @@ void main(){
     const t = new THREE.DataTexture(data, N, N); t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t;
   })();
-  const WATER_GLSL = `
+  function waterFragment(waterPreview) {
+    const sunPreview = hasSun(waterPreview), foamPreview = hasFoam(waterPreview);
+    return `
+${waterPreview === 'lighting' || waterPreview === 'ripples' || sunPreview || foamPreview ? '#define WATER_LIGHTING_PREVIEW' : ''}
+${waterPreview === 'ripples' ? '#define WATER_RIPPLE_PREVIEW' : ''}
 uniform float uTime; uniform vec3 uSun; uniform vec3 uHz; uniform vec3 uZn;
 uniform sampler2D uWaveMap;
+${waterPreview === 'swell' ? 'uniform float swellDetail;' : ''}
 // hash without sin (2026-11-16): sin of a large argument is coarse on Direct3D and drew the sea in blocks; cheaper too
 float wh21(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float wnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -473,12 +494,25 @@ vec3 waveNormal(vec2 q, float px){
   float n1 = wnoise(q * 0.012), n2 = wnoise(q * 0.05);
   vec2 qw = q + vec2(n1 - 0.5, n2 - 0.5) * 26.0 + vec2(n2 - 0.5, 0.5 - n1) * 11.0;
   vec2 ne = vec2(0.7071, -0.7071), cr = vec2(0.7071, 0.7071);
+#ifdef WATER_RIPPLE_PREVIEW
+  // Smaller wind chop crosses the broader waves; shore patches vary their relative strength.
+  vec2 ne2 = vec2(0.9986, -0.0523), cr2 = vec2(0.0523, 0.9986);
+  vec2 uv1 = vec2(dot(qw, ne), dot(qw, cr)) / 84.0 - vec2(0.035, 0.0) * t;
+  vec2 uv2 = vec2(dot(q, ne2), dot(q, cr2)) / 19.0 - vec2(0.069, 0.008) * t;
+#else
   vec2 ne2 = vec2(0.7880, -0.6157), cr2 = vec2(0.6157, 0.7880);
   vec2 uv1 = vec2(dot(qw, ne), dot(qw, cr)) / 112.0 - vec2(0.034, 0.0) * t;
   vec2 uv2 = vec2(dot(qw, ne2), dot(qw, cr2)) / 47.0 - vec2(0.041, 0.006) * t;
+#endif
   vec2 a = texture2D(uWaveMap, uv1).rg * 2.0 - 1.0, b = texture2D(uWaveMap, uv2).rg * 2.0 - 1.0;
   float fade = 1.0 - smoothstep(8.0, 24.0, px);
+#ifdef WATER_RIPPLE_PREVIEW
+  float chop = smoothstep(0.15, 0.85, n1);
+  vec2 g = (ne * a.x + cr * a.y) * mix(0.68, 0.35, chop) * fade
+         + (ne2 * b.x + cr2 * b.y) * mix(0.38, 0.85, chop) * (1.0 - smoothstep(0.8, 4.0, px));
+#else
   vec2 g = ((ne * a.x + cr * a.y) * 0.55 + (ne2 * b.x + cr2 * b.y) * 0.42) * fade;
+#endif
   return normalize(vec3(-g.x, 1.0, -g.y));
 }
 float wPx;   // metres of water per screen pixel; set first thing in main, outside the land/water branch
@@ -486,6 +520,23 @@ vec3 waterShade(vec3 base, vec3 P, float foam){
   vec3 toCam = cameraPosition - P; float dist = length(toCam); vec3 V = toCam / dist;
   vec2 q = P.xz;
   vec3 n = wPx > 24.0 ? vec3(0.0, 1.0, 0.0) : waveNormal(q, wPx);       // from 24 m a pixel every wave has faded to zero: skip them
+  ${waterPreview === 'swell' ? `
+  // A short section of Waikiki beach. Cross-shore distance increases toward the sand.
+  vec2 local = q - vec2(540.0, 1845.0);
+  vec2 inward = vec2(0.3714, -0.9285);
+  float across = dot(local, inward), along = dot(local, vec2(-inward.y, inward.x));
+  float reach = swellDetail * (1.0 - smoothstep(220.0, 350.0, abs(along)))
+              * smoothstep(-135.0, -75.0, across) * (1.0 - smoothstep(20.0, 65.0, across))
+              * (1.0 - smoothstep(1.0, 4.0, wPx));
+  float age = 0.0;
+  if (reach > 0.001) {
+    float bend = 0.12 * sin(along * 0.027) + 0.07 * sin(along * 0.064 - uTime * 0.12);
+    float cycle = across / 27.0 - uTime / 7.4 + bend;
+    age = fract(-cycle);
+    float angle = 6.283185 * cycle;
+    float slope = -sin(angle) * (1.0 + 0.62 * cos(angle));
+    n = normalize(n + vec3(-inward.x, 0.0, -inward.y) * (0.24 * reach * slope));
+  }` : ''}
   float l = dot(base, vec3(0.2126, 0.7152, 0.0722));
   base *= mix(1.0, 0.3 / max(l, 1e-3), smoothstep(0.3, 0.55, l));    // tone down only bright specks: frozen boats, whitecaps
   vec3 r = reflect(-V, n);
@@ -493,20 +544,53 @@ vec3 waterShade(vec3 base, vec3 P, float foam){
   vec3 ns = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.6));               // smoother normal for the reflection strength
   float F = 0.02 + 0.98 * pow(1.0 - max(dot(ns, V), 0.0), 5.0);
   base *= 1.0 + 1.05 * (dot(n, uSun) - uSun.y);
+  float sp = max(dot(r, uSun), 0.0);
+#ifdef WATER_LIGHTING_PREVIEW
+  // Preserve the overhead photo contribution. Let shallow viewing angles pick up more sky.
+  float skyWeight = 0.0042 + 0.46 * (F - 0.02);
+  vec3 c = mix(base, sky, skyWeight);
+  // Transfer the highlight from the narrow lobe to the broad lobe as ripples shrink on screen.
+  float unresolved = smoothstep(0.5, 16.0, wPx);
+  float glitter = mix(0.42 * pow(sp, 224.0), 0.09 * pow(sp, 36.0), unresolved);
+  c += vec3(1.0, 0.96, 0.88) * glitter;
+  ${sunPreview ? `
+  float halo = smoothstep(0.94, 1.0, sp);
+  c += vec3(0.34, 0.24, 0.13) * halo * halo * skyWeight;
+  float litSlope = max(dot(n, uSun) - uSun.y, 0.0);
+  c += vec3(0.28, 0.21, 0.12) * litSlope * max(dot(-V.xz, uSun.xz), 0.0);` : ''}
+#else
   vec3 c = mix(base, sky, clamp(F, 0.0, 1.0) * 0.21);
   // A broad, faint glint reads as light on the sea rather than alternating white stripes.
-  float sp = max(dot(r, uSun), 0.0);
   c += vec3(1.0, 0.96, 0.88) * (pow(sp, 160.0) * 0.32 + pow(sp, 32.0) * 0.055);
+#endif
   if (foam < 0.004) return c;                                           // away from the shore: no foam, so no noise to work out
+  ${foamPreview ? `
+  // Shore proximity rises toward land. Advancing phase carries broken crests up the beach.
+  float breakup = wnoise(q * 0.058);
+  float lace = wnoise(q * 0.32 + vec2(0.09, -0.06) * uTime);
+  float phase = foam * 1.65 - uTime * 0.16 + breakup * 0.55;
+  float crest = 1.0 - smoothstep(0.04, 0.23, abs(fract(phase) - 0.5));
+  float edge = smoothstep(0.0, 0.28, foam);
+  float detail = 1.0 - smoothstep(1.0, 5.0, wPx);
+  float cover = mix(0.14, (0.14 + crest * 0.86) * smoothstep(0.13, 0.74, lace + 0.16 * breakup), detail);
+  ${waterPreview === 'swell' ? `
+  // age is zero at the passing crest. Foam forms there, then thins into patches behind it.
+  float front = 1.0 - smoothstep(0.025, 0.11, min(age, 1.0 - age));
+  float wash = (1.0 - smoothstep(0.07, 0.52, age)) * smoothstep(0.22, 0.82, lace);
+  float breaker = (front + (1.0 - front) * wash) * smoothstep(0.1, 0.62, breakup + 0.26 * lace);
+  cover = mix(cover, breaker, reach);` : ''}
+  return mix(c, vec3(0.87, 0.94, 0.94), edge * cover * 0.86);` : `
   float fb = foam * (0.55 + 0.45 * sin(uTime * 0.9 + wnoise(q * 0.05) * 9.0)) * (0.6 + 0.4 * wnoise(q * 0.3 + uTime * 0.2));
-  return mix(c, vec3(0.78, 0.87, 0.89), clamp(fb, 0.0, 1.0) * 0.38);
+  return mix(c, vec3(0.78, 0.87, 0.89), clamp(fb, 0.0, 1.0) * 0.38);`}
 }
 `;
+  }
+  const WATER_GLSL = waterFragment(waterPreview);
   const WATER_MAIN = 'void main() {\n  wPx = max(length(fwidth(vWW.xz)), 0.01);';
   // water mask on the terrain grid: R = water, slightly softened; G = a shore band for the foam (water within ~25 m
   // of land). Water = sea no-data, or ground under 0.4 m (harbour, canal) where the photo also looks like water
   // (blue or turquoise, not the grey/white of piers, car parks and boats) - the marina flooded without that check.
-  const waterTex = (() => {
+  function makeWaterMask(foamPreview) {
     const c = document.createElement('canvas'); c.width = NX; c.height = NY; const g = c.getContext('2d');
     g.drawImage(tex.image, 0, 0, NX, NY); const ph = g.getImageData(0, 0, NX, NY).data;
     const img = g.createImageData(NX, NY), d = img.data;
@@ -526,10 +610,12 @@ vec3 waterShade(vec3 base, vec3 P, float foam){
     for (let i = 0; i < NX * NY; i++) {
       const w = A[i * 4], wb = Bd[i * 4] / 255;
       o[i * 4] = w; o[i * 4 + 1] = d[i * 4] ? Math.round(255 * Math.max(0, 1 - Math.abs(wb - 0.62) / 0.3)) : 0; o[i * 4 + 2] = 0; o[i * 4 + 3] = 255;
+      if (foamPreview && d[i * 4]) o[i * 4 + 1] = Math.round(255 * Math.min(1, (1 - wb) / 0.56));
     }
     g.putImageData(out, 0, 0);
     const t = new THREE.CanvasTexture(c); t.minFilter = THREE.LinearFilter; return t;
-  })();
+  }
+  const waterTex = makeWaterMask(foamPreview);
   // ---- SHADOW + HAZE (Lee, 2026-11-10): how the false land looks. hazeTex R = haze, a soft patchy veil in the horizon
   //      colour over the line where play ends (spreads onto the water beside it, thins inland, gone before the grid's edge);
   //      G = shadow: land past the line darkened and greyed, and near the grid's border (land or water) the same open sea
@@ -579,7 +665,7 @@ vec3 hazeOver(vec3 c, vec3 P){       // world position -> haze grid; past the gr
   return mix(c, uHazeCol, k * ${HAZE_MAX});
 }
 `;
-  function waterUniforms(sh) { sh.uniforms.uTime = WATER.time; sh.uniforms.uSun = WATER.sunDir; sh.uniforms.uHz = WATER.hz; sh.uniforms.uZn = WATER.zn; sh.uniforms.hazeMap = HAZE.map; sh.uniforms.uHazeCol = HAZE.col; sh.uniforms.uShadeCol = HAZE.shade; sh.uniforms.uWaveMap = { value: waveTex }; }
+  function waterUniforms(sh) { sh.uniforms.swellDetail = swellDetail; sh.uniforms.uTime = WATER.time; sh.uniforms.uSun = WATER.sunDir; sh.uniforms.uHz = WATER.hz; sh.uniforms.uZn = WATER.zn; sh.uniforms.hazeMap = HAZE.map; sh.uniforms.uHazeCol = HAZE.col; sh.uniforms.uShadeCol = HAZE.shade; sh.uniforms.uWaveMap = { value: waveTex }; }
 
   // Colour grade for the photo ground: the photo already carries real sunlight and shadow, so show it at its own
   // brightness, keep only half of the 3D terrain shading (enough to read slopes, not the plastic sheen), then a
@@ -632,8 +718,8 @@ vec3 gradeGround(vec3 base, vec3 lit){
   const URBAN = { map: { value: new THREE.DataTexture(new Uint8Array(4), 1, 1) }, on: { value: 1 },
     pavement: { value: 1 }, shade: { value: new THREE.Vector2(0.72, 0.32) } };
   URBAN.map.value.needsUpdate = true;
-  photoMat.onBeforeCompile = sh => {
-    sh.uniforms.fadeMap = { value: fadeTex }; sh.uniforms.waterMap = { value: waterTex }; waterUniforms(sh);
+  const groundShader = (WATER_GLSL, mask) => sh => {
+    sh.uniforms.fadeMap = { value: fadeTex }; sh.uniforms.waterMap = { value: mask }; waterUniforms(sh);
     sh.uniforms.urbanMap = URBAN.map; sh.uniforms.urbanOn = URBAN.on; sh.uniforms.shadeStrength = URBAN.shade;
     sh.uniforms.pavementMix = URBAN.pavement;
     sh.vertexShader = 'varying vec3 vWW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vWW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
@@ -650,6 +736,7 @@ vec3 gradeGround(vec3 base, vec3 lit){
       }`)
       .replace('gl_FragColor = vec4( outgoingLight, diffuseColor.a );', 'outgoingLight = gradeGround(diffuseColor.rgb, outgoingLight);\n  { vec4 wm = texture2D(waterMap, vUv); if (wm.r > 0.004) outgoingLight = mix(outgoingLight, waterShade(outgoingLight, vWW, wm.g), wm.r); }\n  outgoingLight = hazeOver(shadeOver(outgoingLight, vWW), vWW);\n  gl_FragColor = vec4( outgoingLight, diffuseColor.a );');   // r128 has no output_fragment chunk
   };
+  photoMat.onBeforeCompile = groundShader(WATER_GLSL, waterTex);
   // Terrain in tiles (perf, 2026-11-03): the same one grid and the same shared vertex data, split into ~1.5 km tiles so
   // the renderer skips tiles outside the view. Nothing changes on screen. Each tile's bounds are set by hand
   // (three's own bounds would cover the whole grid) and refreshed when the exaggeration changes.
@@ -744,12 +831,14 @@ vec3 gradeGround(vec3 base, vec3 lit){
   sky.name = 'sky'; scene.add(sky);
   const seaMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(OCEAN).convertSRGBToLinear() });
   seaMat.extensions = { derivatives: true };
-  seaMat.onBeforeCompile = sh => {
+  const seaShader = WATER_GLSL => sh => {
     waterUniforms(sh);
     sh.vertexShader = 'varying vec3 vWW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vWW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = 'varying vec3 vWW;\n' + WATER_GLSL + HAZE_GLSL + sh.fragmentShader.replace('void main() {', WATER_MAIN).replace('gl_FragColor = vec4( outgoingLight, diffuseColor.a );',
       'outgoingLight = hazeOver(waterShade(outgoingLight, vWW, 0.0), vWW);\n  gl_FragColor = vec4( outgoingLight, diffuseColor.a );');
   };
+  // The swell strip is inside the terrain mesh. The offshore plane uses the existing surf shader.
+  seaMat.onBeforeCompile = seaShader(waterPreview === 'swell' ? waterFragment('surf') : WATER_GLSL);
   // A hole where the terrain grid is (Lee, 2026-11-15: the reef flashed green/blue while the camera moved). The plane sits
   // 2 m under the sea-level ground, which at map range is inside the depth buffer's precision, so it poked through in
   // patches; deep water hid it, the bright reef did not. The ground covers the grid itself, so the plane is only needed
@@ -3436,11 +3525,21 @@ void main(){
       ['1', [-1480, 377, -185, -1615, 6, -520]],
       ['civic', [-2655, 405, -1000, -2580, 5, -1620]],
       ['royal', [470, 105, 1914, 470, 15, 1720]],
+      ['water', [400, 65, 2350, -450, 2, 2380]],
+      ['surf', [630, 45, 1920, 460, 0, 1830]],
       ['convention', [-154, 161, 534, -294, 25, 318]],
       ['park', [-1010, 300, 1001, -1570, 4, 355]],
     ]).get(tour);
     if (view) document.getElementById('wl-start').addEventListener('click', () => {
       camera.position.set(view[0], view[1], view[2]); controls.target.set(view[3], view[4], view[5]);
+    }, { once: true });
+    if (tour === 'sun') document.getElementById('wl-start').addEventListener('click', () => {
+      const mount = SKETCH.ops.find(o => o.kind === 'camera');
+      if (!mount) return;
+      enterObserver(mount);
+      yaw = Math.atan2(SUN_POSITION.x, -SUN_POSITION.z);
+      pitch = Math.atan2(SUN_POSITION.y, Math.hypot(SUN_POSITION.x, SUN_POSITION.z));
+      applyLook();
     }, { once: true });
   }
 
@@ -7545,7 +7644,8 @@ void main(){
     // shows what the graphics card spends, not just the JS. Spikes: any gap between frames over SPIKE_MS is logged
     // with what the frame before it spent (JS by module, GPU) and how much ran outside the loop (GC, timers, layout).
     const gl = renderer.getContext(), TQ = renderer.capabilities.isWebGL2 ? gl.getExtension('EXT_disjoint_timer_query_webgl2') : null;
-    const SPIKE_MS = 70;
+    const budget = document.getElementById('gpu-budget'), budgetLabel = document.getElementById('gpu-budget-label');
+    const SPIKE_MS = 70, frameBudget = 1000 / 60;
     const gpuTaps = new Set();                            // extra listeners for each GPU reading (BENCH)
     let qs = [], curQ = null, gpuAcc = 0, gpuN = 0, gpuWorst = 0, lastGpu = 0, loopT0 = 0, cur = {}, prev = null, spikes = [], big = null, made0 = [0, 0, 0];   // big: the worst spike of the last 30 s, kept so it can be read
     renderer.info.autoReset = false;                       // count every render in a frame (main view + UAS feeds)
@@ -7585,9 +7685,17 @@ void main(){
       const n = frames || 1, f = k => ((acc[k] || 0) / n).toFixed(1);
       const heap = performance.memory ? ' · JS heap ' + Math.round(performance.memory.usedJSHeapSize / 1e6) + ' MB' : '';
       const gpu = !TQ ? ' · GPU time n/a in this browser' : gpuN ? ` · GPU ${(gpuAcc / gpuN).toFixed(1)} ms (worst ${gpuWorst.toFixed(0)})` : '';
+      budget.hidden = !gpuN;
+      if (gpuN) {
+        const used = gpuAcc / gpuN, remaining = frameBudget - used;
+        budgetLabel.textContent = `GPU · 60 fps target 16.7 ms · ${Math.abs(remaining).toFixed(1)} ms ${remaining >= 0 ? 'spare' : 'over'}`;
+        budget.classList.toggle('over', remaining < 0);
+        budget.style.setProperty('--used', Math.min(100, used / frameBudget * 50) + '%');
+      }
       txt.textContent = `${Math.round(n * 1000 / (now - t0))} fps · frame ${(frameMs / n).toFixed(1)} ms (worst ${worst.toFixed(0)})${gpu} · res ${RES.label()}\n` +
         `JS ms/frame: fires ${f('fires')} · enemy ${f('opfor')} · UAS ${f('uas')} · civilians ${f('civ')} · trees ${f('trees')} · feeds ${f('feeds')} · draw ${f('render')}\n` +
         `GPU/frame: ${Math.round((acc.calls || 0) / n)} draw calls · ${((acc.tris || 0) / n / 1e6).toFixed(2)} M triangles · ${mem.geometries} geometries · ${mem.textures} textures${heap}` +
+        (waterPreview === 'swell' ? '\nBeach swell: ' + (swellDetail.value ? 'full detail' : 'reduced for performance') : '') +
         (big ? `\nWorst spike, last 30 s (${Math.round((now - big.t) / 1000)} s ago):\n  ${big.line}` : '') +
         (spikes.length ? '\nSpikes (newest first):\n  ' + spikes.join('\n  ') : '') +
         (el.dataset.bench ? '\n' + el.dataset.bench : '');
@@ -7610,7 +7718,7 @@ void main(){
       const made = [d[0] ? d[0] + (d[0] > 1 ? ' shaders' : ' shader') : '', d[1] >= 1e5 ? 'textures ' + mb(d[1]) : '', d[2] >= 1e5 ? 'buffers ' + mb(d[2]) : ''].filter(Boolean).join(', ');
       prev = { js: performance.now() - loopT0, parts: cur, made };
     }
-    return { time, frame, begin, end, gpuTaps, get timer() { return !!TQ; } };
+    return { time, frame, begin, end, gpuTaps, get timer() { return !!TQ; }, get loopMs() { return prev?.js; } };
   })();
   // ---- RES: automatic resolution (Lee, 2026-11-16: performance first, any device). The GPU cost follows the pixels drawn
   //      (measured: ?lite=1 at 1x took GPU from ~26 to ~15 ms), so the render scale moves to keep the GPU inside a budget:
@@ -7634,12 +7742,19 @@ void main(){
     }
     if (fixed) set(fixed);
     let hold = false;                                      // BENCH holds the scale still while it measures
+    let overloaded = 0, spare = 0;
     function judge(val, hi, lo) {                         // one reading a frame; acts once a second
       if (fixed || hold || document.hidden) return;
       acc += val; n++; const now = performance.now();
       if (now - t0 < 1000 || n < 8) return;
       const avg = acc / n; acc = 0; n = 0; t0 = now;
       if (now - last < RES_GAP) return;                   // let a change settle before judging again
+      if (waterPreview === 'swell') {
+        overloaded = avg > hi && pr <= MIN ? overloaded + 1 : 0;
+        spare = avg < lo ? spare + 1 : 0;
+        if (overloaded >= 4) swellDetail.value = 0;
+        if (spare >= 8) swellDetail.value = 1;
+      }
       if (avg > hi && pr > MIN) set(Math.max(MIN, pr * Math.max(0.8, Math.sqrt(hi / avg))));   // pixels ~ pr²
       else if (avg < lo && pr < MAX) set(Math.min(MAX, pr * 1.1));
     }
@@ -7651,7 +7766,8 @@ void main(){
       setSharp(on) {                                       // the Picture switch
         sharp = !!on; if (!NOSAVE) try { localStorage.setItem(RES_KEY, sharp ? 'sharp' : 'smooth'); } catch (e) {}
         if (forced) return;                                // ?res= in the address wins
-        fixed = sharp ? MAX : null; if (sharp) set(MAX); acc = 0; n = 0; t0 = performance.now(); last = 0;
+        fixed = sharp ? MAX : null; if (sharp) { set(MAX); swellDetail.value = 1; }
+        overloaded = spare = 0; acc = 0; n = 0; t0 = performance.now(); last = 0;
       },
       set hold(v) { hold = v; }, setScale: set,
       get pr() { return pr; }
@@ -7713,6 +7829,26 @@ void main(){
     return { run };
   })();
   window.__bench = () => BENCH.run();
+  if (!STUDENT && new URLSearchParams(location.search).has('waterBench')) {
+    window.__waterBench = async () => {
+      if (ground.material !== photoMat || mapView || obs || NET.host) {
+        throw Error('Use the solo 3D photo terrain for the water comparison');
+      }
+      const { run } = await import('../../tools/water-benchmark.mjs');
+      return run({ renderer, camera, controls, ground, sea, sky, waterFragment, skyFragment, hasSun, hasFoam,
+        groundShader, seaShader, makeWaterMask, gpuTaps: PERF.gpuTaps, timer: PERF.timer, loopMs: () => PERF.loopMs,
+        skyView(on) {
+          if (!on) { leaveObserver(); return; }
+          const mount = SKETCH.ops.find(o => o.kind === 'camera');
+          if (!mount) throw Error('Beach camera unavailable');
+          enterObserver(mount);
+          yaw = Math.atan2(SUN_POSITION.x, -SUN_POSITION.z);
+          pitch = Math.atan2(SUN_POSITION.y, Math.hypot(SUN_POSITION.x, SUN_POSITION.z));
+          applyLook();
+        }
+      });
+    };
+  }
   { const b = document.getElementById('tg-bench'); if (b) b.addEventListener('click', () => BENCH.run()); }
   // ---- ROOM (multiplayer; plan in Trainer/notes/trainer-multiplayer.md). The host (instructor) runs the sim and sends: the
   //      enemy groups and halts, firing units, civilian level and damage when they change; every drone, launch point, mark,
