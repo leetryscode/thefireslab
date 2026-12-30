@@ -3812,6 +3812,8 @@ void main(){
     //      All of it is worked out on edit (cached); a frame is still one lookup per vehicle.
     const FRONT_SPACING = 30;                  // metres between vehicles in a new line
     const SEP_MIN = 0.5;                       // metres clear between any two vehicles (placeAll)
+    const SEP_BUBBLE = 6;                      // metres clear between hulls of vehicles in different groups
+    const SEP_PASS = 1.5;                      // metres clear when a mover passes a stopped vehicle
     const hash01 = k => { let h = k | 0; h = Math.imul(h ^ (h >>> 16), 0x45d9f3b); h = Math.imul(h ^ (h >>> 16), 0x45d9f3b); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
     const rnd = (g, i, k) => hash01(g.id * 7919 + i * 131 + k * 17);
     const loose = g => !isShip(g) && g.loose !== false;
@@ -4418,27 +4420,27 @@ void main(){
         }
       });
     }
-    // ---- spacing (Lee, 2026-11-11): no vehicle drives into or through another. Paths are worked out per group, so a line's
-    //      vehicles converging on a point, or two groups crossing, used to overlap by up to 4 m. Each frame, after every
-    //      vehicle is placed, overlapping pairs are pushed apart to SEP_MIN clear of each other. A light touch pushes along the
-    //      line between them (the one behind holds back); the deeper they are into each other, the more the push turns to each
-    //      one's own right, so a vehicle whose path runs through another's slides round it instead of popping through.
-    //      Everything in the push varies smoothly with the clock, so nothing jumps. Stateless: same time, same places.
-    //      Wrecks don't move; a push into a building goes to the other vehicle.
+    // ---- spacing (Lee, 2026-11-11; bubble and pass-around 2026-12-30): no vehicle drives into or through another.
+    //      Paths are worked out per group. Vehicles in different groups keep a SEP_BUBBLE gap; a mover whose path meets a
+    //      stopped vehicle steers around it and the stopped vehicle stays put. separate() only clears a leftover hull overlap.
+    //      Everything varies smoothly with the clock, so nothing jumps. Stateless: same time, same places.
+    //      Wrecks and stopped vehicles don't move; a push into a building goes to the other vehicle.
     //      Soldiers are left out (cheap to overlap, many of them); ships only space against ships, so cargo can leave its ship.
-    const SEP_PASSES = 4, SEP_CELL = 24, SEP_TURN = 3;   // SEP_MIN sits with FRONT_SPACING; SEP_TURN: how hard a deep overlap turns the push sideways
+    const SEP_PASSES = 4, SEP_CELL = 24, SEP_TURN = 1;   // SEP_MIN sits with FRONT_SPACING; SEP_TURN: leftover overlap correction
     let placedT = null, placedN = -1, placedList = null, placedMap = null;
-    function sepAxes(A, B) {                   // A's and B's axes: per axis the centre offset c and the room D it needs; null if already clear
+    function sepAxes(A, B, gap) {              // A's and B's axes: per axis the centre offset c and the room D it needs; null if already clear
+      const clear = gap === undefined ? SEP_MIN : gap;
       const ax = [];
       for (const P of [A, B]) for (let k = 0; k < 2; k++) {
         const nx = k ? Math.cos(P.hd) : Math.sin(P.hd), nz = k ? -Math.sin(P.hd) : Math.cos(P.hd);
         const r = Q => Q.L / 2 * Math.abs(Math.sin(Q.hd) * nx + Math.cos(Q.hd) * nz) + Q.W / 2 * Math.abs(Math.cos(Q.hd) * nx - Math.sin(Q.hd) * nz);
-        const c = (B.x - A.x) * nx + (B.z - A.z) * nz, D = r(A) + r(B) + SEP_MIN;
+        const c = (B.x - A.x) * nx + (B.z - A.z) * nz, D = r(A) + r(B) + clear;
         if (Math.abs(c) >= D) return null;     // a separating axis with room to spare
         ax.push({ nx, nz, c, D });
       }
       return ax;
     }
+    const groupGap = (A, B) => !A.ship && !B.ship && A.gid !== B.gid ? SEP_BUBBLE : SEP_MIN;
     function sepPush(ax, u) {                  // how far B must move along u to clear A on some axis
       let best = Infinity;
       for (const n of ax) { const k = u.x * n.nx + u.z * n.nz; if (Math.abs(k) < 1e-3) continue;
@@ -4470,7 +4472,7 @@ void main(){
               if (mL < 1e-3) { mx = Math.cos(B.hd); mz = -Math.sin(B.hd); mL = 1; }
               const m = { x: mx / mL, z: mz / mL }, d = sepPush(ax, m);
               const s = { d: (isFinite(d) ? d : deep) + 0.05, nx: m.x, nz: m.z };   // a hair over, so a later push in the same pass rarely leaves it short
-              let wa = A.fix > B.fix ? 0 : B.fix > A.fix ? 1 : 0.5;   // the one moving goes round the one standing
+              let wa = A.fix > B.fix ? 0 : B.fix > A.fix ? 1 : A.fix && B.fix ? 0 : 0.5;   // a stopped vehicle stays put; if both are stopped, the higher key takes the correction
               if (wa > 0 && wa < 1 && !A.ship && CITY.ready) {   // don't shove one into a building: the other takes the push
                 const inA = CITY.solidAt(A.x - s.nx * s.d / 2, A.z - s.nz * s.d / 2), inB = CITY.solidAt(B.x + s.nx * s.d / 2, B.z + s.nz * s.d / 2);
                 if (inA && !inB) wa = 0; else if (inB && !inA) wa = 1;
@@ -4482,15 +4484,16 @@ void main(){
         if (!moved) break;
       }
     }
-    // ---- yielding (Lee, 2026-11-11): a vehicle whose next step would run it into another waits instead, and its own plan
-    //      runs late by that much. Worked out by stepping the whole scenario on a fixed YLD_DT grid from T+0, one step at a
+    // ---- yielding (Lee, 2026-11-11; bubble 2026-12-30): a vehicle whose next step would enter another moving vehicle's
+    //      gap waits instead, and its own plan runs late by that much. Different groups use SEP_BUBBLE; one group keeps
+    //      SEP_MIN, since its own column spacing is already wider. A stopped vehicle is not waited for: the mover steers
+    //      around it in placeAll. Worked out by stepping the whole scenario on a fixed YLD_DT grid from T+0, one step at a
     //      time, kept as a per-vehicle table of how late it is (yld.D). A frame reads the table: the clock still decides
     //      everything (pause, 10x, scrubbing back), and the steps are only computed as the clock first reaches them, so
     //      normally a fraction of a step per frame. Route edits start the table again; a halt, resume or strike only
     //      throws away the steps after it. The one moving in is the one that waits; two waiting on each other: the higher
-    //      key goes and the push below (separate) lets it squeeze by. Nobody waits for a vehicle whose group has finished its
-    //      route (parked for good): it squeezes by at once. After YLD_GIVEUP seconds behind something else that doesn't clear
-    //      (a halted vehicle on its road), it squeezes by the same way. Wrecks block nobody.
+    //      key goes and the push below (separate) lets it squeeze by. After YLD_GIVEUP seconds behind something else that
+    //      doesn't clear, it squeezes by the same way. Wrecks block nobody.
     const YLD_DT = 0.25, YLD_MUTUAL = 2, YLD_GIVEUP = 30;
     const yld = { k: 0, list: null, D: new Map(), W: new Map(), B: new Map(), posK: -1, pos: null, profs: [], halts: [], struck: new Map() };
     function rawPos(g, i, t) {                 // where vehicle i of g stands at time t by its own plan; null off the ground
@@ -4499,7 +4502,8 @@ void main(){
       return vehAt(g, i, vehS(g, i, t, s0));
     }
     const parked = (g, t) => { const s = sAt(g, t); return !!g.prof && s !== null && s >= g.prof.len; };   // its group has finished its route
-    const ovl = (A, B) => { const ax = sepAxes(A, B); if (!ax) return 0; let d = Infinity; for (const n of ax) d = Math.min(d, n.D - Math.abs(n.c)); return d; };
+    const ovl = (A, B, gap) => { const ax = sepAxes(A, B, gap); if (!ax) return 0; let d = Infinity; for (const n of ax) d = Math.min(d, n.D - Math.abs(n.c)); return d; };
+    const poseAt = (g, i, t) => { const tv = t - yldDelay(skey(g, i), t); return rawPos(g, i, tv); };
     function yldCheck() {                      // what changed since the table was worked out, and from when it is now wrong
       let reset = groups.length !== yld.profs.length;
       for (let k = 0; k < groups.length && !reset; k++) if (groups[k].prof !== yld.profs[k]) reset = true;
@@ -4521,11 +4525,13 @@ void main(){
           const key = skey(g, i); yld.list.push({ g, i, key, L: T.L, W: T.W, R: Math.hypot(T.L, T.W) / 2, ship: !!T.ship });
           yld.D.set(key, [0]); yld.W.set(key, [0]); yld.B.set(key, ['']); });
       }
-      const L = yld.list, C = L.reduce((m, v) => Math.max(m, 2 * v.R + SEP_MIN + 8), SEP_CELL), cell = (x, z) => Math.floor(x / C) * 100003 + Math.floor(z / C);
+      const L = yld.list, C = L.reduce((m, v) => Math.max(m, 2 * v.R + SEP_BUBBLE + 8), SEP_CELL), cell = (x, z) => Math.floor(x / C) * 100003 + Math.floor(z / C);
       if (yld.posK !== k) {                    // where everyone stands at step k
         yld.pos = new Map();
         for (const v of L) { if (struckAt(v.g, v.i, t0)) continue; const tv = t0 - yld.D.get(v.key)[k], p = rawPos(v.g, v.i, tv);
-          if (p) yld.pos.set(v.key, { x: p.x, z: p.z, hd: p.hd, L: v.L, W: v.W, R: v.R, ship: v.ship, key: v.key, park: parked(v.g, tv) }); }
+          if (!p) continue;
+          const n = rawPos(v.g, v.i, tv + YLD_DT), stopped = !n || Math.hypot(n.x - p.x, n.z - p.z) < 0.15;
+          yld.pos.set(v.key, { x: p.x, z: p.z, hd: p.hd, L: v.L, W: v.W, R: v.R, ship: v.ship, key: v.key, gid: v.g.id, stopped }); }
       }
       const cells = new Map();
       for (const b of yld.pos.values()) { const c = cell(b.x, b.z), a = cells.get(c); if (a) a.push(b); else cells.set(c, [b]); }
@@ -4535,14 +4541,16 @@ void main(){
         if (struckAt(v.g, v.i, t1)) { D[k + 1] = d; W[k + 1] = 0; Bk[k + 1] = ''; if (p) p.gone = true; continue; }   // a wreck: blocks nobody
         const q = rawPos(v.g, v.i, t1 - d);
         if (!q) { D[k + 1] = d; W[k + 1] = 0; Bk[k + 1] = ''; if (p) p.gone = true; continue; }
-        const cand = { x: q.x, z: q.z, hd: q.hd, L: v.L, W: v.W, R: v.R, ship: v.ship, key: v.key, park: parked(v.g, t1 - d) };
+        const n1 = rawPos(v.g, v.i, t1 - d + YLD_DT), stopped = !n1 || Math.hypot(n1.x - q.x, n1.z - q.z) < 0.15;
+        const cand = { x: q.x, z: q.z, hd: q.hd, L: v.L, W: v.W, R: v.R, ship: v.ship, key: v.key, gid: v.g.id, stopped };
         let by = '';
-        if (p) {
+        if (p && !stopped) {
           const c0 = Math.floor(cand.x / C), r0 = Math.floor(cand.z / C);
           search: for (let dc = -1; dc <= 1; dc++) for (let dr = -1; dr <= 1; dr++) for (const o of cells.get((c0 + dc) * 100003 + r0 + dr) || []) {
-            if (o.key === v.key || o.gone || o.park || o.ship !== v.ship) continue;
-            const reach = o.R + v.R + SEP_MIN; if (Math.abs(o.x - cand.x) > reach || Math.abs(o.z - cand.z) > reach) continue;
-            const dn = ovl(cand, o); if (dn > 0 && dn > ovl(p, o) + 1e-3) { by = o.key; break search; }
+            if (o.key === v.key || o.gone || o.stopped || o.ship !== v.ship) continue;
+            const gap = groupGap(cand, o), reach = o.R + v.R + gap; if (Math.abs(o.x - cand.x) > reach || Math.abs(o.z - cand.z) > reach) continue;
+            const d0 = ovl(p, o, gap), dn = ovl(cand, o, gap);
+            if (dn > 0 && dn + 1e-3 >= d0) { by = o.key; break search; }   // wait while the next step stays inside the gap, unless this step opens it
           }
         }
         let go = !by;
@@ -4552,7 +4560,7 @@ void main(){
         }
         D[k + 1] = go ? d : d + YLD_DT; W[k + 1] = by ? w + YLD_DT : 0; Bk[k + 1] = go ? '' : by; blockerNow.set(v.key, Bk[k + 1]);
         const b = go ? cand : p; next.set(v.key, b);
-        if (p && b !== p) { p.x = b.x; p.z = b.z; p.hd = b.hd; p.park = b.park; }   // moved: others this step see where it went (same cell or the next)
+        if (p && b !== p) { p.x = b.x; p.z = b.z; p.hd = b.hd; p.stopped = b.stopped; }   // moved: others this step see where it went (same cell or the next)
         else if (!p) { const c = cell(b.x, b.z), a = cells.get(c); if (a) a.push(b); else cells.set(c, [b]); }
       }
       for (const b of next.values()) delete b.gone;
@@ -4576,19 +4584,94 @@ void main(){
       const d0 = a[k0] || 0, d1 = a[k0 + 1] === undefined ? d0 : a[k0 + 1];
       return d0 + (d1 - d0) * (K - k0);
     }
-    function placeAll(t) {                     // every vehicle on the ground at time t, spaced; cached for the frame
-      if (placedT === t && placedN === tickN) return placedList;
-      const out = [], map = new Map();
+    function plannedAt(t) {                    // every vehicle on the ground at time t, on its own plan, before spacing
+      const out = [];
       for (const g of groups) {
         const st0 = startOf(g); if (g.carrier && (st0 === null || t < st0)) continue;
         if (sAt(g, t) === null) continue;
         vehicles(g).forEach((type, i) => {
           const w = struckAt(g, i, t), tv = VT[type].foot ? t : t - yldDelay(skey(g, i), t), p = w || rawPos(g, i, tv); if (!p) return;
-          const T = VT[type], v = { g, i, type, key: skey(g, i), x: p.x, z: p.z, hd: p.hd, struck: !!w, L: T.L, W: T.W, R: Math.hypot(T.L, T.W) / 2, ship: !!T.ship, foot: !!T.foot,
-            fix: w ? 1 : 0 };                  // a wreck never moves; a parked one makes room, which looks better than the other being thrown round it
-          out.push(v); map.set(v.key, v);
+          const T = VT[type];
+          let stopped = !!w;
+          if (!stopped && !T.ship && !T.foot) {
+            const n = poseAt(g, i, t + 0.35);
+            stopped = !p || !n || Math.hypot(n.x - p.x, n.z - p.z) < 0.2;
+          }
+          out.push({ g, i, type, key: skey(g, i), gid: g.id, x: p.x, z: p.z, hd: p.hd, struck: !!w, stopped, L: T.L, W: T.W, R: Math.hypot(T.L, T.W) / 2, ship: !!T.ship, foot: !!T.foot,
+            fix: w || stopped ? 1 : 0 });     // a wreck or a stopped vehicle stays put; movers steer around it
         });
       }
+      return out;
+    }
+    function passAround(V) {                   // a mover steers until the hulls are SEP_PASS clear of a stopped vehicle, or of a lower-key mover it is still passing
+      const land = V.filter(v => !v.foot && !v.ship && !v.struck);
+      const movers = land.filter(v => !v.stopped);
+      if (!movers.length || land.length < 2) return;
+      const reachMax = land.reduce((m, v) => Math.max(m, v.R), 0) * 2 + SEP_PASS;
+      const C = Math.max(SEP_CELL, reachMax), key = (c, r) => c * 100003 + r, span = Math.ceil(reachMax / C);
+      const blocked = (x, z) => CITY.ready && CITY.solidAt(x, z);
+      for (let pass = 0; pass < 3; pass++) {
+        const cells = new Map();
+        for (const S of land) { const k = key(Math.floor(S.x / C), Math.floor(S.z / C)), a = cells.get(k); if (a) a.push(S); else cells.set(k, [S]); }
+        for (const M of movers) {
+          const rx = Math.cos(M.hd), rz = -Math.sin(M.hd);
+          let best = null;
+          const c0 = Math.floor(M.x / C), r0 = Math.floor(M.z / C);
+          for (let dc = -span; dc <= span; dc++) for (let dr = -span; dr <= span; dr++) for (const S of cells.get(key(c0 + dc, r0 + dr)) || []) {
+            if (S.key === M.key || (!S.stopped && S.key > M.key)) continue;
+            const reach = M.R + S.R + SEP_PASS; if (Math.abs(M.x - S.x) > reach || Math.abs(M.z - S.z) > reach) continue;
+            const ax = sepAxes(S, M, SEP_PASS); if (!ax) continue;   // already clear; c runs from the other vehicle to the mover
+            const dx = M.x - S.x, dz = M.z - S.z, side = dx * rx + dz * rz;
+            const dir = Math.abs(side) > 0.4 ? Math.sign(side) : 1;   // stay on the side already taken, else pass on the right
+            const tryDir = d => {
+              const u = { x: rx * d, z: rz * d }, dist = sepPush(ax, u);
+              if (!isFinite(dist) || dist > reach) return null;
+              const go = dist + 0.05;
+              return { dist: go, nx: M.x + u.x * go, nz: M.z + u.z * go };
+            };
+            let pick = tryDir(dir), alt = tryDir(-dir);
+            if (pick && alt && alt.dist + 0.05 < pick.dist) { const q = pick; pick = alt; alt = q; }
+            if (!pick) pick = alt;
+            if (pick && blocked(pick.nx, pick.nz)) pick = alt && alt !== pick && !blocked(alt.nx, alt.nz) ? alt : null;
+            if (!pick) continue;
+            if (!best || pick.dist > best.dist) best = pick;
+          }
+          if (!best) continue;
+          M.x = best.nx; M.z = best.nz;
+        }
+      }
+    }
+    function settleStopped(V) {                // a vehicle that stops beside another keeps SEP_PASS; the lower key does not move
+      const still = V.filter(v => !v.foot && !v.ship && v.stopped && !v.struck).sort((a, b) => a.key < b.key ? -1 : 1);
+      for (let pass = 0; pass < 4; pass++) for (let i = 0; i < still.length; i++) for (let j = i + 1; j < still.length; j++) {
+        const A = still[i], B = still[j];
+        const reach = A.R + B.R + SEP_PASS; if (Math.abs(B.x - A.x) > reach || Math.abs(B.z - A.z) > reach) continue;
+        const ax = sepAxes(A, B, SEP_PASS); if (!ax) continue;
+        const dx = B.x - A.x, dz = B.z - A.z, d = Math.hypot(dx, dz) || 1;
+        let ux = dx / d, uz = dz / d, dist = sepPush(ax, { x: ux, z: uz });
+        if (!isFinite(dist)) { ux = Math.cos(B.hd); uz = -Math.sin(B.hd); dist = sepPush(ax, { x: ux, z: uz }); }
+        if (!isFinite(dist)) continue;
+        const go = dist + 0.05, nx = B.x + ux * go, nz = B.z + uz * go;
+        if (CITY.ready && CITY.solidAt(nx, nz)) continue;
+        B.x = nx; B.z = nz;
+      }
+    }
+    function placeAll(t) {                     // every vehicle on the ground at time t, spaced; cached for the frame
+      if (placedT === t && placedN === tickN) return placedList;
+      const out = plannedAt(t), map = new Map();
+      passAround(out);
+      const later = plannedAt(t + 0.2); passAround(later);
+      const ahead = new Map(later.map(v => [v.key, v]));
+      for (const v of out) {
+        const n = ahead.get(v.key);
+        if (n && !v.stopped && !v.struck && !v.foot) {
+          const dx = n.x - v.x, dz = n.z - v.z;
+          if (dx * dx + dz * dz > 0.04) v.hd = Math.atan2(dx, dz);
+        }
+        map.set(v.key, v);
+      }
+      passAround(out);                         // heading changed with the steered path; clear the hulls again
+      settleStopped(out);                      // two stopped vehicles keep SEP_PASS; the lower key stays put
       separate(out);
       placedT = t; placedN = tickN; placedList = out; placedMap = map;
       return out;
@@ -7549,6 +7632,7 @@ void main(){
           ['Road preference', 'cost per metre × ' + OPFOR.debug.roadRules.ROAD_W.join(' / ') + ' (major / mid / minor road) — ' + PH],
           ['Snap reach', 'a clicked point joins the nearest road by a straight link if one is within ' + OPFOR.debug.roadRules.ROAD_REACH + ' m'],
           ['Straight legs', 'ships; Follow roads off; either end in the water (landings, swims); no road within reach'],
+          ['Spacing', 'vehicles in different groups keep 6 m between hulls; a mover steers around a stopped vehicle, which stays put'],
           ['Buildings', 'off-road legs and each vehicle of a line steer around building footprints, through gaps roughly 5 to 11 m wide or more; a vehicle on a longer way round speeds up to stay level. Amber where no way round was found, and on the short links to a road'],
           ['Road data', 'OpenStreetMap drivable roads; no one-way streets, lanes, width or traffic'],
           ['Column behind its start point', 'lined up straight back from the first stretch of road']])}`]);

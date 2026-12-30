@@ -10,7 +10,7 @@ window.dataLayer = window.dataLayer || [];function gtag(){dataLayer.push(argumen
 <!-- End Google tag -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Kill Chain Sandbox — Fires Lab</title>
-<link rel="stylesheet" href="css/trainer.css?v=2026-12-30-budget">
+<link rel="stylesheet" href="css/trainer.css?v=2026-12-30-obs">
 </head>
 <body>
 <canvas id="view" aria-label="3D terrain of Island Urban Terrain with the scenario sketch"></canvas>
@@ -25,16 +25,18 @@ window.dataLayer = window.dataLayer || [];function gtag(){dataLayer.push(argumen
 </div>
 <canvas id="reticle" hidden></canvas>
 <div id="obsbar" hidden role="region" aria-label="Observer">
-  <span class="where" id="obswhere">OP</span>
-  <button id="bino" aria-pressed="false">Binoculars (B)</button>
-  <button id="quad-go" title="Launch a small quadcopter from this OP and fly its camera">Launch sUAS</button>
-  <button id="quad-rec" hidden title="Bring the quadcopter home and land it">Recover (Esc)</button>
-  <span id="quadzoom" hidden><button id="quad-zin" title="Zoom in (wheel or +)">Zoom +</button><button id="quad-zout" title="Zoom out (wheel or −)">Zoom −</button></span>
-  <span id="camctl" hidden>
-    <span class="camseg" role="group" aria-label="Sensor"><button id="cam-tv" aria-pressed="true" title="Daylight colour camera">TV</button><button id="cam-ir" aria-pressed="false" title="Thermal (white-hot): vehicles and people glow">IR</button></span>
-    <button id="cam-zin" title="Zoom in (wheel or +)">Zoom +</button><button id="cam-zout" title="Zoom out (wheel or −)">Zoom −</button>
-    <span class="camfov">FOV <b id="cam-fov">—</b></span>
-  </span>
+  <div class="obs-tools">
+    <span class="where" id="obswhere">OP</span>
+    <button id="bino" aria-pressed="false">Binoculars (B)</button>
+    <button id="quad-go" title="Launch a small quadcopter from this OP and fly its camera">Launch sUAS</button>
+    <button id="quad-rec" hidden title="Bring the quadcopter home and land it">Recover (Esc)</button>
+    <span id="quadzoom" hidden><button id="quad-zin" title="Zoom in (wheel or +)">Zoom +</button><button id="quad-zout" title="Zoom out (wheel or −)">Zoom −</button></span>
+    <span id="camctl" hidden>
+      <span class="camseg" role="group" aria-label="Sensor"><button id="cam-tv" aria-pressed="true" title="Daylight colour camera">TV</button><button id="cam-ir" aria-pressed="false" title="Thermal (white-hot): vehicles and people glow">IR</button></span>
+      <button id="cam-zin" title="Zoom in (wheel or +)">Zoom +</button><button id="cam-zout" title="Zoom out (wheel or −)">Zoom −</button>
+      <span class="camfov">FOV <b id="cam-fov">—</b></span>
+    </span>
+  </div>
   <span class="hint" id="obshint"></span>
   <button id="obsexit">Back to map (Esc)</button>
 </div>
@@ -293,7 +295,7 @@ window.dataLayer = window.dataLayer || [];function gtag(){dataLayer.push(argumen
 <script src="vendor/OrbitControls.js"></script>
 <script src="vendor/GLTFLoader.js"></script>
 <script src="vendor/fatlines.js"></script>
-<script src="js/trainer.js?v=2026-12-30-frame-resize"></script>
+<script src="js/trainer.js?v=2026-12-30-spacing"></script>
 <script>
   window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
 </script>
