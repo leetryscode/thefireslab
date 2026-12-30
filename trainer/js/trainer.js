@@ -6128,9 +6128,9 @@ void main(){
       const v = OPFOR.debug.view.g.get(r.g); return v ? v.meshes[r.i] || null : null;
     }
     const r1 = v => Math.round(v * 10) / 10;
-    const serCam = c => ({ mode: c.mode, az: +c.az.toFixed(4), el: +c.el.toFixed(4), fov: +c.fov.toFixed(2), sx: r1(c.sx), sz: r1(c.sz), trk: trkRef(c.trk), last: c.last ? { x: r1(c.last.x), z: r1(c.last.z) } : null });
+    const serCam = c => ({ mode: c.mode, az: +c.az.toFixed(4), el: +c.el.toFixed(4), fov: +c.fov.toFixed(2), sx: r1(c.sx), sz: r1(c.sz), sy: c.sy == null ? null : r1(c.sy), trk: trkRef(c.trk), last: c.last ? { x: r1(c.last.x), z: r1(c.last.z) } : null });
     function applyCam(d, s) {
-      const c = d.cam; c.mode = s.mode; c.az = s.az; c.el = s.el; c.fov = s.fov; c.sx = s.sx; c.sz = s.sz; c.last = s.last;
+      const c = d.cam; c.mode = s.mode; c.az = s.az; c.el = s.el; c.fov = s.fov; c.sx = s.sx; c.sz = s.sz; c.sy = s.sy == null ? null : s.sy; c.last = s.last;
       c.trk = s.mode === 'track' ? trkFind(s.trk) : null; if (s.mode === 'track' && !c.trk) c.mode = 'stare';
       c.slew = null;
     }
@@ -6269,6 +6269,11 @@ void main(){
 
     // ---- camera: scan (hands-off sweep), stare (ground point; drags, arrows and prepoint slew it), track (a vehicle)
     const tv = new THREE.Vector3();
+    // Point the camera at a spot and hold it. y (world) is the height the sight line actually met, and it must be kept: a line
+    // that meets the side of a building shares its x, z with both the roof edge and the street, so looking the height up again
+    // threw the view onto one or the other. That froze the down arrow on walls and made the up arrow lurch (2026-12-29).
+    // Leave y out for a map point (a grid, a lost track): the camera then holds the ground or roof there.
+    function stareAt(c, x, z, y) { c.mode = 'stare'; c.sx = x; c.sz = z; c.sy = y == null ? null : y / ex; c.trk = null; c.slew = null; }
     function aim(d) {
       const c = d.cam;
       if (c.mode === 'track') {
@@ -6277,17 +6282,17 @@ void main(){
           const seen = los(d.cam3.position, tv.clone().setY(tv.y + 1.5));          // a building or crest between camera and vehicle
           if (seen) c.maskT = null; else if (c.maskT == null) c.maskT = simT();
           if (seen || simT() - c.maskT < MASK_LOSE) { c.last = { x: tv.x, z: tv.z }; return tv.clone().setY(tv.y + 1); }
-          c.maskT = null; c.mode = 'stare'; c.sx = c.last.x; c.sz = c.last.z; note(d, 'Track lost: target masked.');
-        } else { c.mode = 'stare'; if (c.last) { c.sx = c.last.x; c.sz = c.last.z; } note(d, 'Track lost.'); }
+          c.maskT = null; stareAt(c, c.last.x, c.last.z); note(d, 'Track lost: target masked.');
+        } else { if (c.last) stareAt(c, c.last.x, c.last.z); else c.mode = 'stare'; note(d, 'Track lost.'); }
       }
       if (c.mode === 'stare') {
         const s = c.slew;                   // prepoint: swing smoothly from the old point to the new one, then hold it
         if (s && s.tx === c.sx && s.tz === c.sz) {
           const u = Math.min(1, (performance.now() - s.t0) / s.dur), k = u * u * (3 - 2 * u);
-          if (u < 1) { const x = s.fx + (c.sx - s.fx) * k, z = s.fz + (c.sz - s.fz) * k; return new THREE.Vector3(x, gs(x, z), z); }
+          if (u < 1) return new THREE.Vector3(s.fx + (c.sx - s.fx) * k, s.fy + (gs(c.sx, c.sz) - s.fy) * k, s.fz + (c.sz - s.fz) * k);   // a straight swing: following the roofs on the way made it bounce
           c.slew = null;
         }
-        return new THREE.Vector3(c.sx, gs(c.sx, c.sz), c.sz);   // a stare on a roof holds the roof
+        return new THREE.Vector3(c.sx, c.sy == null ? gs(c.sx, c.sz) : c.sy * ex, c.sz);   // a stare on a roof holds the roof, on a wall the wall
       }
       if (c.mode === 'scan') {
         let cx, cz, R;
@@ -6317,21 +6322,28 @@ void main(){
     const sd = new THREE.Vector3();
     function slewBy(d, daz, del) {
       const c = d.cam; updateCam(d);
-      const az = c.az + daz, el = clamp(c.el + del, -1.55, -0.01);
+      // looking steeply down, a turn about the vertical barely moves the picture: turn further, so sideways keeps its speed
+      const az = c.az + daz / Math.max(0.25, Math.cos(c.el)), el = clamp(c.el + del, -1.55, -0.01);
       sd.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
       const p = rayGround(d.cam3.position, sd);
       if (!p) return del ? slewBy(d, daz, 0) : false;   // only sky that way: keep the sideways part, drop the upward part
-      c.mode = 'stare'; c.sx = p.x; c.sz = p.z; c.trk = null; c.slew = null; return true;
+      stareAt(c, p.x, p.z, p.y); return true;
     }
+    // held keys in a feed window: arrows turn half a field of view per second (Shift x3), + and - zoom. d.slewKeys holds
+    // code -> { act, seen, up }: a tap that starts and ends between two frames still counts for one. After a stall, at most
+    // 0.1 s of turn is applied, so the view doesn't leap to catch up.
+    const KEY_ZOOM = 1.5;                   // zoom rate: e^1.5, about 4.5x, per second
     let lastKeySlew = 0;
-    function keySlew() {                    // held arrow keys in a feed window: half a field of view per second, Shift x3
-      const now = performance.now(), dt = lastKeySlew ? Math.min(0.25, (now - lastKeySlew) / 1000) : 0; lastKeySlew = now;
+    function keySlew() {
+      const now = performance.now(), dt = lastKeySlew ? Math.min(0.1, (now - lastKeySlew) / 1000) : 0; lastKeySlew = now;
       for (const d of drones) {
         const K = d.slewKeys;
         if (!d.feed || !K || !K.size || d.state !== 'fly' || !mine(d)) continue;
+        const on = {}; for (const [code, k] of K) { on[k.act] = 1; k.seen = true; if (k.up) K.delete(code); }
+        const zoom = (on.in || 0) - (on.out || 0);
+        if (zoom) { d.cam.fov *= Math.exp(-zoom * KEY_ZOOM * dt); updateCam(d); }          // fov is clamped in updateCam
         const rate = d.cam.fov * Math.PI / 180 * (d.slewFast ? 1.5 : 0.5) * dt;
-        const daz = ((K.has('ArrowLeft') ? 1 : 0) - (K.has('ArrowRight') ? 1 : 0)) * rate;
-        const del = ((K.has('ArrowUp') ? 1 : 0) - (K.has('ArrowDown') ? 1 : 0)) * rate;
+        const daz = ((on.ArrowLeft || 0) - (on.ArrowRight || 0)) * rate, del = ((on.ArrowUp || 0) - (on.ArrowDown || 0)) * rate;
         if (daz || del) slewBy(d, daz, del);
       }
     }
@@ -6770,7 +6782,7 @@ void main(){
         <div id="m-sensor" role="group" aria-label="Sensor"><button id="m-tv" title="Daylight colour camera">TV</button><button id="m-ir" title="Thermal (white-hot): vehicles, people and drones glow">IR</button></div>
         <span class="sep"></span><button id="m-scan" title="Hands-off sweep of the orbit area">Scan</button>
         <button id="m-stare" title="Click the video: lock on that ground point">Stare</button><button id="m-track" title="Press, then click a vehicle in the video to follow it (or Shift-click a vehicle any time)">${FEED_TOUCH ? '⌖ Track' : '⌖ Track vehicle'}</button>
-        <span class="sep"></span><button id="z-in" title="Zoom in (or mouse wheel)">Zoom +</button><button id="z-out" title="Zoom out">Zoom −</button>
+        <span class="sep"></span><button id="z-in" title="Zoom in (hold + or Page Up, or mouse wheel)">Zoom +</button><button id="z-out" title="Zoom out (hold − or Page Down, or mouse wheel)">Zoom −</button>
         <button id="f-orbit" title="Move the orbit to the point under the crosshair">Orbit here</button>
         ${T.fam === 'altius' ? '<span class="sep"></span><input id="f-pp" class="xtra" value="4Q FJ " size="17" spellcheck="false" aria-label="Prepoint grid" title="Grid to slew the camera to (Enter)"><button id="f-ppgo" class="xtra" title="Slew the camera to this grid and hold it">Prepoint</button>' : ''}
         <span class="sep"></span><input id="f-note" class="xtra" placeholder="note for the mark (what you see)"><button id="f-mark" title="Mark the grid under the crosshair">Mark</button>
@@ -6779,7 +6791,7 @@ void main(){
         ${T.recover ? '<button id="f-recover" title="Fly back to the launch point and land">Recover</button>' : ''}
         <button id="f-more" aria-pressed="false" title="Prepoint grid and mark note" onclick="this.setAttribute('aria-pressed',document.body.classList.toggle('more'))">More</button>
         <div id="f-msg">${FEED_TOUCH ? '<b>To strike: ⌖ Track, tap the vehicle, then Strike.</b> Tap: stare. Drag: slew. Pinch: zoom.'
-          : '<b>To strike: press ⌖ Track vehicle, click the vehicle, then Strike.</b> Click: stare at a point. Shift-click: track. Drag or arrows: slew. Wheel: zoom.'}</div>
+          : '<b>To strike: press ⌖ Track vehicle, click the vehicle, then Strike.</b> Click: stare at a point. Shift-click: track. Drag or arrows: slew (Shift: faster). Wheel or +/−: zoom.'}</div>
       </div></div></body></html>`;
     // reminder before the first feed (and again if the browser blocks one): feeds open as pop-up windows
     let modal = null, skipModal = false;
@@ -6838,6 +6850,7 @@ void main(){
       let drag = null, pinch = 0;
       const pts = new Map(), spread = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; };
       cv.addEventListener('pointerdown', e => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;      // a right-click's menu swallows the release, and the view then followed the bare mouse
         pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); try { cv.setPointerCapture(e.pointerId); } catch (err) {}
         if (pts.size === 2) { pinch = spread(); if (drag) drag.moved = true; return; }      // two fingers: a pinch, never a tap
         if (pts.size === 1) drag = { x: e.clientX, y: e.clientY, moved: false };
@@ -6845,6 +6858,7 @@ void main(){
       const lift = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch = 0; };
       cv.addEventListener('pointercancel', e => { lift(e); drag = null; });
       cv.addEventListener('pointermove', e => {
+        if (e.pointerType === 'mouse' && drag && !(e.buttons & 1)) { lift(e); drag = null; }     // the release was missed: let go
         if (pts.has(e.pointerId)) pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
         if (pts.size >= 2) { if (pinch && mine(d)) { const s = spread(); d.cam.fov *= pinch / s; updateCam(d); pinch = s; } return; }   // fov is clamped in updateCam
         if (!drag || d.state !== 'fly' || !mine(d)) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
@@ -6862,12 +6876,12 @@ void main(){
           if (v) { d.cam.mode = 'track'; d.cam.trk = v.m; d.cam.last = { x: p.x, z: p.z }; note(d, 'Tracking' + (TYPES[d.type].burst ? ': Strike is ready.' : '.')); return; }
           note(d, 'No vehicle there to track; staring at the point instead. Press ⌖ Track vehicle and click closer to one.');
         }
-        d.cam.mode = 'stare'; d.cam.sx = p.x; d.cam.sz = p.z; d.cam.trk = null;
+        stareAt(d.cam, p.x, p.z, p.y);
       });
       cv.addEventListener('wheel', e => { e.preventDefault(); zoom(e.deltaY > 0 ? 1.15 : 1 / 1.15); }, { passive: false });
       const B = id => doc.getElementById(id);
       B('m-scan').addEventListener('click', () => { if (!fly()) return; d.cam.mode = 'scan'; d.cam.trk = null; });
-      B('m-stare').addEventListener('click', () => { if (fly() && d.spi) { d.cam.mode = 'stare'; d.cam.sx = d.spi.x; d.cam.sz = d.spi.z; d.cam.trk = null; } });
+      B('m-stare').addEventListener('click', () => { if (fly() && d.spi) stareAt(d.cam, d.spi.x, d.spi.z, d.spi.y); });
       B('m-track').addEventListener('click', () => { if (!fly()) return; d.pickTrack = !d.pickTrack; note(d, d.pickTrack ? (FEED_TOUCH ? 'Tap' : 'Click') + ' a vehicle in the video to track it.' : ''); });
       B('m-tv').addEventListener('click', () => { d.ir = false; d.hudN = 5; hud(d); });   // display only: anyone watching may switch it, no control needed
       B('m-ir').addEventListener('click', () => { d.ir = true; d.hudN = 5; hud(d); });    // hudN 5: hud() runs on its next count
@@ -6891,21 +6905,27 @@ void main(){
         const c = d.cam; updateCam(d);
         const f = d.spi || new THREE.Vector3(c.sx, gy(c.sx, c.sz), c.sz), o = d.cam3.position;
         const ang = f.clone().sub(o).angleTo(new THREE.Vector3(p.x, gy(p.x, p.z), p.z).sub(o));
-        c.mode = 'stare'; c.trk = null; c.sx = p.x; c.sz = p.z;
-        c.slew = { fx: f.x, fz: f.z, tx: p.x, tz: p.z, t0: performance.now(), dur: clamp(ang / (Math.PI / 3) * 1000, 300, 2000) };
+        stareAt(c, p.x, p.z);
+        c.slew = { fx: f.x, fy: f.y, fz: f.z, tx: p.x, tz: p.z, t0: performance.now(), dur: clamp(ang / (Math.PI / 3) * 1000, 300, 2000) };
         const tg = new THREE.Vector3(p.x, gy(p.x, p.z), p.z), dir = tg.clone().sub(o), L = dir.length(), hit = rayGround(o, dir.normalize());
         note(d, 'Prepoint ' + gridAt(p.x, p.z) + (hit && hit.distanceTo(o) < L - 30 ? ' — masked from here by a building or terrain; the SPI shows what is in the way.' : '.'));
+        return true;
       };
       if (B('f-ppgo')) B('f-ppgo').addEventListener('click', prepoint);
-      // keys: arrows slew (held), +/- zoom; ignored while typing in the note or grid box (Enter there runs the prepoint)
-      d.slewKeys = new Set();
+      // keys, all held: arrows slew, + - (or Page Up / Page Down) zoom; ignored while typing in the note or grid box. Enter in the
+      // grid box runs the prepoint and then leaves the box, as does Esc, so the arrows go back to the camera.
+      // Kept by e.code: the key that types + is = again if Shift is let go first, and its release would be missed.
+      d.slewKeys = new Map();
       const typing = () => { const a = doc.activeElement; return !!a && /INPUT|TEXTAREA|SELECT/.test(a.tagName); };
+      const KEY_ACT = { ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown', ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', '+': 'in', '=': 'in', PageUp: 'in', '-': 'out', _: 'out', PageDown: 'out' };
       w.addEventListener('keydown', e => {
-        if (typing()) { if (e.key === 'Enter' && doc.activeElement.id === 'f-pp') prepoint(); return; }
-        if (e.key === '+' || e.key === '=') zoom(1 / 1.25); else if (e.key === '-') zoom(1.25);
-        else if (/^Arrow(Up|Down|Left|Right)$/.test(e.key)) { d.slewKeys.add(e.key); d.slewFast = e.shiftKey; e.preventDefault(); }
+        if (typing()) { const a = doc.activeElement; if (e.key === 'Escape' || (e.key === 'Enter' && a.id === 'f-pp' && prepoint())) a.blur(); return; }
+        d.slewFast = e.shiftKey;
+        const act = KEY_ACT[e.key]; if (!act || e.ctrlKey || e.metaKey || e.altKey) return;
+        e.preventDefault(); const k = d.slewKeys.get(e.code);
+        if (k) k.up = false; else if (fly()) d.slewKeys.set(e.code, { act, seen: false, up: false });
       });
-      w.addEventListener('keyup', e => { d.slewKeys.delete(e.key); d.slewFast = e.shiftKey; });
+      w.addEventListener('keyup', e => { d.slewFast = e.shiftKey; const k = d.slewKeys.get(e.code); if (k) { if (k.seen) d.slewKeys.delete(e.code); else k.up = true; } });
       w.addEventListener('blur', () => d.slewKeys.clear());
     }
 
