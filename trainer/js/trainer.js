@@ -5288,6 +5288,9 @@ void main(){
   //      on the vehicle strikes it: 1 for artillery (as in the sim); below 1 for the smaller UAS warheads, so a
   //      tracked drone strike is not a sure thing. The dice are keyed (seed | burst id | vehicle), never drawn
   //      in order, so 1x and 10x give the same result and a replay is identical.
+  //      Water (Lee, 2026-12-29): same curve, shorter R. A PD burst on water kills by hull shock; fragments
+  //      die in metres. Mixed shore uses 0.7 × land R (wet burst, dry vehicle) or max(water R, 0.5 × land R)
+  //      (dry burst, wet vehicle). Tubes, mortars, rockets and airdrops all use it. UAS keep their own rows.
   //      EVERY NUMBER HERE IS A PLACEHOLDER. Artillery 155/105 rows are the sim's (accepted by Lee 2026-09-27);
   //      mortar and UAS rows are new guesses by Claude, unsourced. Tune them here.
   const DAMAGE = (() => {
@@ -5321,7 +5324,16 @@ void main(){
       switchblade_600: { eng: 0.9, armor: 0.8 },
       lucas:       { armor: 0.9 }
     };
-    const TUBES = { m777: true, m119: true, m120: true, m252: true };   // tube rounds do nothing in the water (sim rule)
+    // Water radii: 155/105 match the Fire Mission Sim. The rest scale from the land row
+    // (soft × 8/35, eng × 0.4, armour × 0.5) and round to the nearest metre.
+    const RW = {
+      m777: { soft: 8, eng: 6, armor: 5 },
+      m119: { soft: 5, eng: 4, armor: 3 },
+      m120: { soft: 5, eng: 4, armor: 3 },
+      m252: { soft: 3, eng: 2, armor: 1.5 }
+    };
+    const WATER_K = { soft: 8 / 35, eng: 0.4, armor: 0.5 };
+    const WET_ON_LAND = 0.7, LAND_ON_WET = 0.5;
     const UAS_MISS = 0;                                           // guidance scatter, metres (1 sigma each axis). 0 = hits the aim point exactly (Lee, 2026-11-15; was 1.0)
     const SEED = 0xB1A57;
     function hash(str) {
@@ -5341,8 +5353,21 @@ void main(){
     const UAS = { altius_600m: true, altius_700m: true, switchblade_300: true, switchblade_600: true, lucas: true };
     const UAS_SURE = { altius_600m: true, altius_700m: true, switchblade_300: true, switchblade_600: true };
     const ANTI_ARMOUR = { altius_700m: true, switchblade_600: true }, TANK = 'ztz96', UAS_SURE_R = 3;
-    function pStrike(mun, type, d) {
-      const c = CLASS[type], r = R[mun] && R[mun][c]; if (!(r > 0)) return 0;
+    function waterRadius(mun, c) {
+      if (RW[mun] && typeof RW[mun][c] === 'number') return RW[mun][c];
+      const land = R[mun] && R[mun][c]; if (!(land > 0) || !WATER_K[c]) return 0;
+      return Math.max(1, Math.round(land * WATER_K[c]));
+    }
+    function radiusAt(mun, type, burstWet, targetWet) {
+      const c = CLASS[type], land = R[mun] && R[mun][c]; if (!(land > 0)) return 0;
+      if (UAS[mun] || (!burstWet && !targetWet)) return land;
+      const water = waterRadius(mun, c);
+      if (burstWet && targetWet) return water;
+      if (burstWet && !targetWet) return land * WET_ON_LAND;
+      return Math.max(water, land * LAND_ON_WET);
+    }
+    function pStrike(mun, type, d, burstWet, targetWet) {
+      const c = CLASS[type], r = radiusAt(mun, type, !!burstWet, !!targetWet); if (!(r > 0)) return 0;
       if (UAS[mun]) {
         if (type === TANK && !ANTI_ARMOUR[mun]) return 0;
         if (UAS_SURE[mun] && d <= Math.max(r, UAS_SURE_R)) return 1;
@@ -5370,8 +5395,8 @@ void main(){
         const d = up && dh <= 450 ? Math.hypot(dh, vyOf() - y) : dh;
         if (!out.near || d < out.near.d) out.near = { v, d };
         if (v.struck || d > 450) continue;
-        let p = pStrike(mun, v.type, d);
-        if (p > 0 && TUBES[mun] && (wetB || O.waterAt(v.x, v.z))) p = 0;
+        const wetV = O.waterAt(v.x, v.z);
+        let p = pStrike(mun, v.type, d, wetB, wetV);
         if (!(p > 0) || u01(id + '|' + v.key) >= p) continue;                      // dice first: the costly building check only runs for a would-be hit (same results)
         if (CITY.ready && shielded(x, z, yb, v.x, v.z, vyOf())) { out.shielded++; continue; }   // shielded now counts only would-be hits
         if ((v.civ ? CIV.strike(v.i, t, !!v.civ.boat) : O.strike(v.g, v.i, t, id))) {
@@ -5392,7 +5417,7 @@ void main(){
       const px = x + g('mx') * UAS_MISS, pz = z + g('mz') * UAS_MISS;
       return Object.assign(burstAt(id, type, px, pz, t), { x: px, z: pz });
     }
-    return { burstAt, uasImpact, pStrike, shielded, R, PDH, CLASS, UAS_MISS, UAS_SURE_R };
+    return { burstAt, uasImpact, pStrike, radiusAt, waterRadius, shielded, R, RW, PDH, CLASS, UAS_MISS, UAS_SURE_R, WET_ON_LAND, LAND_ON_WET };
   })();
   window.__damage = DAMAGE;
 
@@ -7319,7 +7344,9 @@ void main(){
         ${list([
           'One outcome: <b>struck or not struck</b>. Struck = stops for good, burns. No M/K/F-kill.',
           'Dice are keyed (seed | burst | vehicle), not drawn in order: 1×, 5×, 10× give the same result.',
-          'Tube rounds (artillery, mortars) do nothing if the round <b>or</b> the vehicle is in the water.',
+          'Water uses the same fall-off with a shorter R. A point-detonating burst on water sits at the waterline: fragments that enter the water die in metres, and the remaining kill is shock on the hull. A direct or near-direct hit can still stop a swimming vehicle; a typical miss in the sheaf does not.',
+          'R comes from the two media. Both on land: the land table. Both in the water: the water table. Burst in the water, vehicle on land: ' + D.WET_ON_LAND + ' × land R (air fragments still fly). Burst on land, vehicle in the water: the larger of water R and ' + D.LAND_ON_WET + ' × land R.',
+          'Artillery, mortars, rockets and airdrops all use that medium rule. UAS keep their own rows: a drone strikes the vehicle it hits.',
           'Ships (LCU, RoRo) cannot be struck; nor can cargo still aboard.',
           'A struck vehicle is not rolled again. The rest of its column drives on past it (no bypass logic yet).',
           D.UAS_MISS ? 'UAS impacts get ' + D.UAS_MISS + ' m (1σ, each axis) guidance scatter around the aim point.' : 'UAS impacts land exactly on the aim point (no guidance scatter); a strike needs a tracked vehicle.',
@@ -7328,12 +7355,18 @@ void main(){
           'Artillery rounds burst on the first building or terrain crest in their path (see Artillery); a burst on a building uses 3D distance.',
           'A building between a burst and a vehicle shields the vehicle completely (artillery and UAS).',
           'Drone flight paths ignore buildings (the operator steers to the end).'])}
-        <h4>R and Pdh</h4>
+        <h4>R and Pdh — land</h4>
         ${tbl(['Munition', ...cls.map(c => CLS[c] + '<br>R m · Pdh'), 'Source'],
           MUN.map(k => [munName(k), ...cls.map(c => { const r = D.R[k][c], p = D.PDH[k] && typeof D.PDH[k][c] === 'number' ? D.PDH[k][c] : 1; return r + ' · ' + (p === 1 ? '1' : p.toFixed(2)); }), src(k)]), 'num')}
-        <h4>Chance one burst strikes, by miss distance (%)</h4>
+        <h4>R — burst and vehicle both in the water</h4>
+        ${tbl(['Munition', ...cls.map(c => CLS[c] + '<br>R m')],
+          MUN.filter(k => !UT[k]).map(k => [munName(k), ...cls.map(c => D.radiusAt(k, c === 'soft' ? 'fuel' : c === 'eng' ? 'eng' : 'zbd', true, true))]), 'num')}
+        <h4>Chance one burst strikes, by miss distance, land (%)</h4>
         ${tbl(['Munition', 'Class', ...MISS.map(m => m + ' m')],
-          MUN.flatMap(k => cls.map((c, j) => [j ? '' : munName(k), CLS[c].split(' ')[0], ...MISS.map(m => pct(D.pStrike(k, c === 'soft' ? 'fuel' : c === 'eng' ? 'eng' : 'zbd', m)))])), 'num')}`]);
+          MUN.flatMap(k => cls.map((c, j) => [j ? '' : munName(k), CLS[c].split(' ')[0], ...MISS.map(m => pct(D.pStrike(k, c === 'soft' ? 'fuel' : c === 'eng' ? 'eng' : 'zbd', m)))])), 'num')}
+        <h4>Chance one burst strikes, by miss distance, both in the water (%)</h4>
+        ${tbl(['Munition', 'Class', ...MISS.map(m => m + ' m')],
+          MUN.filter(k => !UT[k]).flatMap(k => cls.map((c, j) => [j ? '' : munName(k), CLS[c].split(' ')[0], ...MISS.map(m => pct(D.pStrike(k, c === 'soft' ? 'fuel' : c === 'eng' ? 'eng' : 'zbd', m, true, true)))])), 'num')}`]);
 
       sec.push(['arty', 'Artillery', `
         ${tbl(['Unit', 'Tubes', 'Range m', 'Angle', 'Top MV m/s', 'Charges (% of top MV)', 'Volley every', 'Sheaf m', 'Range σ m', 'Deflection σ m'],
@@ -7368,7 +7401,7 @@ void main(){
         ${list([
           'For the instructor: effects land on the aim point at once. No firing unit, no flight, no range limit, no trajectory, no masking by buildings or crests on the way in.',
           'Each round lands at the aim point plus gaussian scatter (spread, 1σ each axis). One landing inside a building footprint bursts on the roof.',
-          'Damage rolls exactly as for any other burst (see Damage). Artillery types use the artillery rows, so tube rounds still do nothing in the water.',
+          'Damage rolls exactly as for any other burst (see Damage), including the water and shoreline radii.',
           'RT-2000 rockets are treated as unitary HE; the Mk45 submunition load is not modelled. GMLRS and ATACMS are the unitary warheads.',
           'All quick-fire figures are guesses scaled from the 155 mm row by explosive weight ' + PH + '.'])}`]);
 

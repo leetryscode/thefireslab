@@ -739,14 +739,6 @@ window.SIM_LANG_ZH = {
     en: "{id}/{v} no target found",
     zh: "{id}/{v} 未發現目標"
   },
-  "sim.fl.note.in-water": {
-    en: "in water",
-    zh: "在水中"
-  },
-  "sim.fl.note.rounds-in-water": {
-    en: "rounds in water",
-    zh: "彈落水中"
-  },
   "sim.fl.nothing": {
     en: "nothing struck",
     zh: "未擊中任何目標"

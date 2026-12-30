@@ -35,7 +35,11 @@
      SIM_DAMAGE.reset(seed)
      SIM_DAMAGE.pattern(system)          -> { kind, count?, sheafM?, lengthM?, widthM?, axisDeg? }
      SIM_DAMAGE.impactPoints(spec, volley) -> [{e, n}]   spec: {id, system, e, n, guns}
-     SIM_DAMAGE.pStop(system, type, d)   -> 0..1 for one round at d metres
+     SIM_DAMAGE.pStop(system, type, d, burstWet, targetWet)
+                                         -> 0..1 for one round at d metres.
+                                            Wet flags omitted = both on land.
+     SIM_DAMAGE.radius(system, type)     land kill radius
+     SIM_DAMAGE.radiusAt(system, type, burstWet, targetWet)
      SIM_DAMAGE.resolve(spec, volley, targets) -> { points, rolls: [...], stopped: [ids] }
          targets: [{ id, type, e, n, inWater, aboard }]
      SIM_DAMAGE.inWater(e, n)
@@ -70,17 +74,28 @@ const SIM_DAMAGE = (() => {
     RT2000: { 'logistics': 75, 'engineering': 30, 'amphibious-assault-vehicle': 8, 'self-propelled-artillery': 8 }
   };
 
-  /* Tube artillery does nothing in the water — Lee's objective, not an
-     accident: the first checkpoint of each corridor sits offshore to offer
-     the temptation. Applied if EITHER the round lands in the water or the
-     vehicle is in it. Rockets get no water rule (Lee, 2026-09-27): they are
-     already close to useless against a swimming AAV, and the student learns
-     it by seeing it.
+  /* ---------- water kill radius, metres (Lee, 2026-12-29) ----------
+     Same Carleton curve as land. R shrinks because a PD/SQ burst on water
+     sits at the waterline: fragments that enter the water die in metres,
+     and the remaining kill is underwater shock on the hull. Soft targets
+     lose the most (land R was fragment reach); armour about half.
 
-     "In the water" comes from the terrain grid, which stores water as 0. The
+     Rockets use the same medium rule. Cargo still aboard a landing craft
+     is treated as a deck target, not a swimming hull — see resolve. */
+  const RW = {
+    M109: { 'logistics': 8,  'engineering': 6,  'amphibious-assault-vehicle': 5, 'self-propelled-artillery': 5 },
+    M101: { 'logistics': 5,  'engineering': 4,  'amphibious-assault-vehicle': 3, 'self-propelled-artillery': 3 },
+    RT2000: { 'logistics': 17, 'engineering': 12, 'amphibious-assault-vehicle': 4, 'self-propelled-artillery': 4 }
+  };
+
+  /* Mixed shore: a water burst still throws air fragments onto the beach;
+     a land burst can still hit the freeboard of a swimming vehicle. */
+  const WET_ON_LAND = 0.7;
+  const LAND_ON_WET = 0.5;
+
+  /* "In the water" comes from the terrain grid, which stores water as 0. The
      coast is one clean crossing on every amphib route (checked 2026-09-27), so
      no drawn beach line was needed. */
-  const TUBES = { M109: true, M101: true };
   const WATER_M = 0.05;
 
   const DEFAULT_SEED = 0xB1A57;
@@ -143,8 +158,24 @@ const SIM_DAMAGE = (() => {
     return row && typeof row[type] === 'number' ? row[type] : 0;
   }
 
-  function pStop(system, type, d) {
-    const r = radius(system, type);
+  function radiusWater(system, type) {
+    const row = RW[system];
+    return row && typeof row[type] === 'number' ? row[type] : 0;
+  }
+
+  /* R for this burst against this vehicle, from the two media. */
+  function radiusAt(system, type, burstWet, targetWet) {
+    const land = radius(system, type);
+    if (!(land > 0)) return 0;
+    const water = radiusWater(system, type);
+    if (!burstWet && !targetWet) return land;
+    if (burstWet && targetWet) return water;
+    if (burstWet && !targetWet) return land * WET_ON_LAND;
+    return Math.max(water, land * LAND_ON_WET);
+  }
+
+  function pStop(system, type, d, burstWet, targetWet) {
+    const r = radiusAt(system, type, !!burstWet, !!targetWet);
     if (!(r > 0)) return 0;
     return Math.exp(-(d / r) * (d / r));
   }
@@ -172,37 +203,38 @@ const SIM_DAMAGE = (() => {
      touch the entities — the mission layer applies `stopped`. */
   function resolve(spec, volley, targets) {
     const points = impactPoints(spec, volley);
-    const tube = !!TUBES[spec.system];
-    const wet = tube ? points.map(p => inWater(p.e, p.n)) : null;
+    const wet = points.map(p => inWater(p.e, p.n));
     const rolls = [], stopped = [];
     /* A vehicle the rounds could not touch still gets a 0% line if it sat in
-       the impact area, with the reason — the water rule is a lesson too. */
+       the impact area, with the reason. */
     const noEffect = (t, note) => {
       if (inArea(spec, t.e, t.n))
         rolls.push({ mission: spec.id, volley, id: t.id, type: t.type, nearestM: null,
                      pStop: 0, stopped: false, aboard: !!t.aboard, note });
     };
     for (const t of (targets || [])) {
-      const r = radius(spec.system, t.type);
-      if (!(r > 0)) continue;                          /* immune, or no row */
-      if (tube && t.inWater) { noEffect(t, 'in water'); continue; }   /* tubes can't touch a vehicle afloat */
-      /* Cargo aboard a landing craft: the rockets only (Lee, 2026-09-27). */
+      const landR = radius(spec.system, t.type);
+      if (!(landR > 0)) continue;                      /* immune, or no row */
+      /* Cargo aboard a landing craft: the rockets only (Lee, 2026-09-27).
+         Deck cargo is not a swimming hull: a water burst uses the shore
+         reduction, not the short water radius. */
       if (t.aboard && spec.system !== 'RT2000') { noEffect(t, 'aboard'); continue; }
-      let survive = 1, best = Infinity, bestP = 0, hit = false;
+      const targetWet = !!(t.inWater && !t.aboard);
+      let survive = 1, best = Infinity, bestP = 0, hit = false, reach = 0;
       for (let i = 0; i < points.length; i++) {
-        if (tube && wet[i]) continue;                  /* a round in the water does nothing */
+        const r = radiusAt(spec.system, t.type, wet[i], targetWet);
+        if (r > reach) reach = r;
         const d = Math.hypot(points[i].e - t.e, points[i].n - t.n);
         if (d < best) best = d;
-        if (d > r * 4) continue;                       /* exp(-16): nothing to roll for */
+        if (!(r > 0) || d > r * 4) continue;           /* exp(-16): nothing to roll for */
         const p = Math.exp(-(d / r) * (d / r));
         if (p > bestP) bestP = p;
         survive *= (1 - p);
         if (!hit && u01(`${spec.id}|${volley}|${i}|${t.id}`) < p) hit = true;
       }
-      if (best === Infinity) { noEffect(t, 'rounds in water'); continue; }
       /* A line if it was inside the impact area, or had a real chance from
          outside it (a truck 150 m off still feels a 155). */
-      const listed = inArea(spec, t.e, t.n) || (best <= r * 4 && (hit || 1 - survive >= 0.005));
+      const listed = inArea(spec, t.e, t.n) || (best <= reach * 4 && (hit || 1 - survive >= 0.005));
       if (!listed) continue;
       const roll = { mission: spec.id, volley, id: t.id, type: t.type, nearestM: Math.round(best),
                      pStop: 1 - survive, stopped: hit, aboard: !!t.aboard, note: t.aboard ? 'aboard' : '' };
@@ -229,8 +261,9 @@ const SIM_DAMAGE = (() => {
     return rolls;
   }
 
-  return { reset, pattern, impactPoints, pStop, radius, resolve, inWater, inArea, recordDrone,
-           log: () => last.slice(), volleys: () => volleys.slice(), PATTERNS, R, WATER_M };
+  return { reset, pattern, impactPoints, pStop, radius, radiusAt, radiusWater, resolve, inWater, inArea, recordDrone,
+           log: () => last.slice(), volleys: () => volleys.slice(), PATTERNS, R, RW, WATER_M,
+           WET_ON_LAND, LAND_ON_WET };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = SIM_DAMAGE;
