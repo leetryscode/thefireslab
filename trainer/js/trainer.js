@@ -388,7 +388,7 @@ void main(){
   // Daylight palette in display space. Water and edge haze mix in linear space before encoding.
   const HORIZON = 0xc4d6df, ZENITH = 0x467eb2;
   const SUN_POSITION = new THREE.Vector3(-6000, 7000, -4000);
-  const waterPreview = new URLSearchParams(location.search).get('water');
+  const waterPreview = new URLSearchParams(location.search).get('water') ?? 'swell';
   const hasSun = mode => ['sun', 'surf', 'swell'].includes(mode);
   const hasFoam = mode => ['foam', 'surf', 'swell'].includes(mode);
   const sunPreview = hasSun(waterPreview), foamPreview = hasFoam(waterPreview);
