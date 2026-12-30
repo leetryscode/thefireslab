@@ -2281,7 +2281,7 @@ float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
     controls.enabled = false;
     groups.grid.visible = groups.sketch.visible = false;
     BOOT.done('friendly');
-    const { startTour } = await import('./coast-demo.mjs');
+    const { startTour } = await import('./coast-demo.mjs?v=shared-ui-1');
     const mount = SKETCH.ops.find(o => o.name === 'OP Volcano');
     const hill = toLocal(mount.e, mount.n);
     const tour = startTour(camera, hill, heightAt);

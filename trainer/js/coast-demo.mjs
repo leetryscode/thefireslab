@@ -3,13 +3,15 @@ export function startTour(camera, hill, heightAt) {
   const panel = document.querySelector('#coast-tour');
   const title = document.querySelector('#coast-title'), back = document.querySelector('#coast-back');
   const next = document.querySelector('#coast-next'), exit = document.querySelector('#coast-exit');
+  const topbar = document.querySelector('#topbar'), observer = document.querySelector('#obsbar');
+  const binoculars = document.querySelector('#bino'), map = document.querySelector('#obsexit');
   const marker = document.createElement('span');
   marker.className = 'coast-marker'; marker.textContent = 'OP Volcano'; panel.prepend(marker);
   const vector = (x, y, z) => new THREE.Vector3(x, y, z);
   const hillEye = vector(hill.x, heightAt(hill.x, hill.z) + 1.8, hill.z);
   const field = vector(1490, heightAt(1490, 2940) + 1, 2940);
   const stops = [
-    { name: 'Island overview', eye: vector(3700, 9200, 11200), aim: vector(-700, 0, -400), fov: 48 },
+    { name: 'Island overview', eye: vector(2790, 7100, 8550), aim: vector(-500, 0, -150), fov: 48 },
     { name: 'Waikīkī coast', eye: vector(3150, 2080, 5150), aim: vector(1470, 0, 2740), fov: 47 },
     { name: 'OP Volcano', eye: hillEye, aim: field.clone().add(vector(0, 125, 0)), fov: 55 },
     { name: 'Field through binoculars', eye: hillEye, aim: field, fov: 9 }
@@ -24,6 +26,10 @@ export function startTour(camera, hill, heightAt) {
     title.textContent = (stop + 1) + ' / 4 · ' + stops[stop].name;
     back.disabled = stop === 0;
     next.textContent = flight ? (paused ? 'Resume flight' : 'Skip movement') : actions[stop];
+    observer.hidden = stop < 2 || (stop === 2 && !!flight);
+    binoculars.disabled = !!flight;
+    binoculars.setAttribute('aria-pressed', String(stop === 3 && !flight));
+    binoculars.classList.toggle('demo-cue', stop === 2 && !flight);
   }
   function pose(eye, target, fov, glass) {
     camera.position.copy(eye);
@@ -70,6 +76,8 @@ export function startTour(camera, hill, heightAt) {
     location.replace(url.href);
   }
   exit.onclick = () => leave(false);
+  binoculars.onclick = () => { if (!flight && stop >= 2) go(stop === 2 ? 3 : 2); };
+  map.onclick = () => go(1);
   back.onclick = () => { if (stop) go(stop - 1); };
   next.onclick = () => {
     if (paused) { paused = false; refresh(); }
@@ -82,7 +90,20 @@ export function startTour(camera, hill, heightAt) {
   });
   window.addEventListener('keydown', e => {
     if (e.key === 'Escape' && !panel.hidden) { e.preventDefault(); leave(false); }
+    if (!panel.hidden && !observer.hidden && !flight && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyB') {
+      e.preventDefault(); binoculars.click();
+    }
   });
   camera.updateProjectionMatrix(); settle();
-  return { update, show() { panel.hidden = false; next.focus(); } };
+  return { update, show() {
+    // Use the trainer's own toolbar and observer controls. The tour owns navigation.
+    topbar.inert = true;
+    document.querySelector('#br-dock').inert = true;
+    document.querySelector('#obswhere').textContent = stops[2].name;
+    document.querySelector('#quad-go').disabled = true;
+    document.querySelector('#obshint').textContent = 'Select Binoculars to take a closer look at the field.';
+    const sizeBar = () => document.documentElement.style.setProperty('--tb-h', topbar.offsetHeight + 'px');
+    new ResizeObserver(sizeBar).observe(topbar); sizeBar();
+    panel.hidden = false; next.focus();
+  } };
 }
