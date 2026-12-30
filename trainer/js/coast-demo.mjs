@@ -11,7 +11,7 @@ export function startTour(camera, hill, heightAt) {
   const hillEye = vector(hill.x, heightAt(hill.x, hill.z) + 1.8, hill.z);
   const field = vector(1490, heightAt(1490, 2940) + 1, 2940);
   const stops = [
-    { name: 'Island overview', eye: vector(2790, 7100, 8550), aim: vector(-500, 0, -150), fov: 48 },
+    { name: 'Island overview', eye: vector(2790, 7100, 8550), aim: vector(-500, -1200, -150), fov: 48 },
     { name: 'Waikīkī coast', eye: vector(3150, 2080, 5150), aim: vector(1470, 0, 2740), fov: 47 },
     { name: 'OP Volcano', eye: hillEye, aim: field.clone().add(vector(0, 125, 0)), fov: 55 },
     { name: 'Field through binoculars', eye: hillEye, aim: field, fov: 9 }
