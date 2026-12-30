@@ -174,8 +174,11 @@ button:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
 .win input, .win select { font: 500 12px var(--font-mono); color: var(--ink); background: var(--ground); border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; min-width: 0; }
 .win input:focus-visible, .win select:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
 .win .grid-in { flex: 1 1 150px; }
+#fm-alt { flex: 0 0 auto; white-space: nowrap; font: 500 12px var(--font-mono); color: var(--dim); }
+#fm-sheaf { flex: 0 0 auto; white-space: nowrap; }
 .win .row.split > select { flex: 1 1 0; }
-.win .msg { font-size: 12px; color: var(--dim); min-height: 1.2em; margin: 0; }
+.win .msg { font-size: 12px; color: var(--dim); min-height: 1.2em; margin: 0; white-space: pre-line; }
+#fm-msg { font-family: var(--font-mono); letter-spacing: .01em; }
 .win .msg.bad { color: #ff9c8a; }
 .win .msg.arm { color: var(--brass); }
 .ulist { display: grid; gap: 4px; }

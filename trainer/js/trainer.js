@@ -2826,6 +2826,14 @@ void main(){
     }
     const onMap = (e, n) => { const p = toLocal(e, n); return Math.abs(p.x) <= HW && Math.abs(p.z) <= HH; };
     const groundAt = (e, n) => { const p = toLocal(e, n); return heightAt(p.x, p.z); };
+    const CFF_SHELL = 'HE/PD';                 // Call for fire is HE, fuze PD. Quick fire keeps its own munition list.
+    function altAt(e, n) { return Math.round(groundAt(e, n)); }
+    function syncAlt() {
+      const el = $('fm-alt'); if (!el) return;
+      const g = parseGrid($('fm-grid').value);
+      if (g.err) { el.textContent = 'ALT —'; return; }
+      el.textContent = 'ALT ' + altAt(g.e, g.n) + ' m';
+    }
 
     // ---- deterministic randomness per mission
     function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -2872,6 +2880,14 @@ void main(){
     let placing = null, moving = null, picking = false;
     const placeMsg = $('place-msg'), fmMsg = $('fm-msg');
     function msg(el, text, cls) { el.textContent = text; el.className = 'msg' + (cls ? ' ' + cls : ''); }
+    // FDC radio traffic (ATP 3-09.30 ch. 4): the observer hears these words, not charge and QE.
+    const radioLines = [];
+    function radio(line, cls) {
+      radioLines.push(line); if (radioLines.length > 10) radioLines.shift();
+      msg(fmMsg, radioLines.join('\n'), cls); log(line);
+    }
+    function radioClear() { radioLines.length = 0; }
+    function unable(why) { radioClear(); radio('UNABLE, ' + why + ', OVER.', 'bad'); }
     // Position firing units (Lee, 2026-11-11): one dropdown, cannon artillery or a tactical UAS launch point.
     // A UAS choice places a launch point in the UAS module (launched from the UAS panel). Values: gun type key, or 'uas:<family>'.
     const OWA = { altius: 'Altius launch point', switchblade: 'Switchblade launch point', lucas: 'LUCAS launch point' };
@@ -3015,6 +3031,8 @@ void main(){
     //      so the first rounds land at the TOT (sim clock); a TOT inside the time of flight is refused, with the earliest.
     //      A held mission is solved again when it fires, so a unit moved meanwhile shoots from where it is now, and one
     //      removed or out of range cancels with a log line. No acknowledgement delay: the instructor is the FDC.
+    //      After Send the panel shows the FDC radio reply (ATP 3-09.30): Message to Observer, then READY / SHOT /
+    //      SPLASH / ROUNDS COMPLETE. Charge and QE stay in the Logbook.
     const MTYPES = {
       ffe:  { label: 'Fire for effect',       tubes: 'all',  per: null, iv: null },
       isup: { label: 'Immediate suppression', tubes: 'all',  per: 1,    iv: null },
@@ -3028,7 +3046,15 @@ void main(){
       return { n: M.tubes === 'all' ? t.tubes : M.tubes === 'half' ? Math.ceil(t.tubes / 2) : M.tubes, per: M.per || rds, iv: M.iv || t.interval };
     }
     const held = [];                        // laid missions waiting: { id, spec, ctl, tot, fireAt (null = at my command) }
-    let nextMid = 1;
+    let nextMid = 1, nextTgt = 1001;        // AA1001… target numbers assigned in the MTO
+    const unitCall = u => String((u && (u.cs || u.name)) || 'GUNS').toUpperCase();
+    const roundsWord = n => n === 1 ? '1 ROUND' : n + ' ROUNDS';
+    function mtoLine(u, p, tn, ctl, tot) {
+      const bits = ['MESSAGE TO OBSERVER', unitCall(u), roundsWord(p.sh.per), 'TARGET ' + tn];
+      if (p.high) bits.push('TIME OF FLIGHT ' + Math.round(p.tof) + ' SECONDS');   // ATP 3-09.30 para 4-78
+      if (ctl === 'tot' && tot !== null) bits.push('TIME ON TARGET ' + fmt(tot));
+      return bits.join(', ') + ', OVER.';
+    }
     function plan(s) {                      // s: { uid, e, n, mt, rds, angle } → the solved mission, or { err }
       const u = units.find(x => x.id === s.uid); if (!u) return { err: 'Firing unit removed' };
       const g = { e: s.e, n: s.n }, t = TYPES[u.type], R = Math.hypot(g.e - u.e, g.n - u.n);
@@ -3040,7 +3066,7 @@ void main(){
       if (sol.err) return { err: `${sol.err}: ${(R / 1000).toFixed(1)} km${high && t.angle !== 'high' ? '. Try Low.' : '.'}` };
       return { u, t, g, R, high, G, gH, sol, tof: sol.tof, sh: shapeOf(t, s.mt, s.rds), mt: s.mt };
     }
-    function launch(id, p, t0) {            // the guns fire at t0
+    function launch(id, p, t0, meta) {            // the guns fire at t0
       const { u, t, g, R, G, gH, sol, tof, sh, high } = p, r = rng(id * 2654435761 + u.id * 97);
       const ux = (g.e - u.e) / R, uy = (g.n - u.n) / R;       // gun-target line, east/north components
       const impacts = [], volEnd = [];
@@ -3053,12 +3079,13 @@ void main(){
                         : { t: fired + tof, e, n, done: false };
         impacts.push(imp); volEnd[k] = Math.max(volEnd[k] || 0, imp.t);
       }
-      const m = { id, u, t, g, R, tof, per: sh.per, iv: sh.iv, t0, impacts, splash: false, endT: Math.max(...impacts.map(i => i.t)), arc: null, shells: [], sol, G, gH, volEnd };
+      const tn = meta && meta.tn, mt = (meta && meta.mt) || p.mt, alt = meta && meta.alt;
+      const m = { id, u, t, g, R, tof, per: sh.per, iv: sh.iv, t0, impacts, splash: false, endT: Math.max(...impacts.map(i => i.t)), arc: null, shells: [], sol, G, gH, volEnd, tn, mt, high, roundsComplete: false, alt, shell: CFF_SHELL };
       missions.push(m); buildArc(m);
       NET.emit('shot', shotOut(m));                // a room's students draw the shells in flight (bursts come separately)
       const masked = impacts.filter(i => i.what).length;
-      log(`M${id} ${u.name} → ${gridTxt(g.e, g.n)}, ${sh.per} rd × ${sh.n}, range ${(R / 1000).toFixed(1)} km, ${high ? 'HIGH' : 'LOW'} ch ${sol.ch} QE ${Math.round(sol.qe)} mils, ToF ${Math.round(tof)} s — SHOT`, { k: 'shot', at: t0, end: m.endT });
-      msg(fmMsg, `Mission ${id} away (${high ? 'high' : 'low'} angle, charge ${sol.ch}, QE ${Math.round(sol.qe)} mils). Splash in ${Math.round(tof + t0 - simT)} s.` + (masked ? ` ${masked} of ${impacts.length} rounds will hit a building or crest first.` : ''));
+      log(`M${id} ${u.name} → ${gridTxt(g.e, g.n)}, ${sh.per} rd × ${sh.n}, range ${(R / 1000).toFixed(1)} km, ${high ? 'HIGH' : 'LOW'} ch ${sol.ch} QE ${Math.round(sol.qe)} mils, ToF ${Math.round(tof)} s — SHOT` + (masked ? `, ${masked} masked` : ''), { k: 'shot', at: t0, end: m.endT });
+      if (tn) radio('SHOT, OVER.');               // ATP 3-09.30 para 4-91: after the initial round
     }
     function parseTot(v) {                  // "T+05:30" or "5:30" (sim clock, minutes may pass 59) → seconds, or null
       const m = /^\s*(?:T\s*\+\s*)?(\d{1,4}):([0-5]\d)\s*$/i.exec(v || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null;
@@ -3067,42 +3094,47 @@ void main(){
     $('fm-fire').addEventListener('click', send);
     function send() {
       const u = units.find(x => String(x.id) === $('fm-unit').value);
-      if (!u) return msg(fmMsg, 'Place a firing unit first.', 'bad');
-      const g = parseGrid($('fm-grid').value); if (g.err) return msg(fmMsg, g.err, 'bad');
-      { const q = toLocal(g.e, g.n); if (!inPlay(q.x, q.z)) return msg(fmMsg, 'That target is off the map.', 'bad'); }
+      if (!u) return unable('NO FIRING UNIT');
+      const g = parseGrid($('fm-grid').value); if (g.err) return unable(g.err.replace(/\.$/, '').toUpperCase());
+      { const q = toLocal(g.e, g.n); if (!inPlay(q.x, q.z)) return unable('TARGET OFF MAP'); }
       const spec = { uid: u.id, e: g.e, n: g.n, mt: $('fm-type').value, rds: Number($('fm-rds').value), angle };
-      const p = plan(spec); if (p.err) return msg(fmMsg, p.err, 'bad');
+      const p = plan(spec);
+      if (p.err) return unable(p.err.replace(/\.$/, '').toUpperCase());
       const ctl = $('fm-control').value; let tot = null;
       if (ctl === 'tot') {
         tot = parseTot($('fm-tot').value);
-        if (tot === null) return msg(fmMsg, 'Time on target needs a sim clock time, as T+MM:SS.', 'bad');
-        if (tot - p.tof < simT) return msg(fmMsg, `Unable: time of flight ${Math.round(p.tof)} s. Earliest TOT is ${fmt(Math.ceil(simT + p.tof + 1))}.`, 'bad');
+        if (tot === null) return unable('TIME ON TARGET NEEDS A SIM CLOCK TIME');
+        if (tot - p.tof < simT) return unable('TIME ON TARGET INSIDE TIME OF FLIGHT, EARLIEST ' + fmt(Math.ceil(simT + p.tof + 1)));
       }
-      const id = nextMid++;
-      log(`M${id} CFF ${u.name}: ${MTYPES[spec.mt].label.toLowerCase()}, grid ${gridTxt(g.e, g.n)}, ${p.sh.per} rd × ${p.sh.n}, ${CTL[ctl]}${tot !== null ? ' ' + fmt(tot) : ''}`, { k: 'cff' });
-      if (ctl === 'ready') return launch(id, p, simT);
-      held.push({ id, spec, ctl, tot, fireAt: tot !== null ? tot - p.tof : null, name: u.name, label: MTYPES[spec.mt].label });
-      msg(fmMsg, ctl === 'tot' ? `Mission ${id} laid. Fires at ${fmt(tot - p.tof)}, first rounds land at ${fmt(tot)}.`
-                               : `Mission ${id} laid and waiting. Press FIRE below when you want it.`);
+      const id = nextMid++, tn = 'AA' + String(nextTgt++).padStart(4, '0'), alt = altAt(g.e, g.n);
+      syncAlt();
+      log(`M${id} CFF ${u.name}: ${MTYPES[spec.mt].label.toLowerCase()}, grid ${gridTxt(g.e, g.n)}, alt ${alt} m, ${CFF_SHELL}, ${p.sh.per} rd × ${p.sh.n}, ${CTL[ctl]}${tot !== null ? ' ' + fmt(tot) : ''}, target ${tn}`, { k: 'cff' });
+      radioClear();
+      // Immediate suppression is one transmission and a read-back; ATP table 4-5 shows no MTO.
+      if (spec.mt === 'isup') radio('IMMEDIATE SUPPRESSION, GRID ' + gridTxt(g.e, g.n).toUpperCase() + ', ALTITUDE ' + alt + ', OUT.');
+      else radio(mtoLine(u, p, tn, ctl, tot));
+      if (ctl === 'ready') return launch(id, p, simT, { tn, mt: spec.mt, alt });
+      held.push({ id, spec, ctl, tot, fireAt: tot !== null ? tot - p.tof : null, name: u.name, label: MTYPES[spec.mt].label, tn, alt });
+      if (ctl === 'amc') radio(unitCall(u) + ' IS READY, OVER.');   // ATP 3-09.30 para 4-50
       drawHeld();
     }
     function fireHeld(h, t0) {
       held.splice(held.indexOf(h), 1);
       const p = plan(h.spec);
-      if (p.err) { log(`M${h.id} cancelled: ${p.err}`); msg(fmMsg, `Mission ${h.id} cancelled: ${p.err}`, 'bad'); }
-      else { if (h.ctl === 'amc') log(`M${h.id} FIRE`); launch(h.id, p, t0); }
+      if (p.err) { log(`M${h.id} cancelled: ${p.err}`); unable(p.err.replace(/\.$/, '').toUpperCase()); }
+      else { if (h.ctl === 'amc') log(`M${h.id} FIRE`); launch(h.id, p, t0, { tn: h.tn, mt: h.spec.mt, alt: h.alt }); }
       drawHeld();
     }
     function drawHeld() {
       const L = $('fm-held'); L.textContent = '';
       for (const h of held) {
         const row = document.createElement('div'); row.className = 'urow';
-        const nm = document.createElement('span'); nm.className = 'un'; nm.textContent = `M${h.id} ${h.name} · ${h.label}`;
+        const nm = document.createElement('span'); nm.className = 'un'; nm.textContent = `${h.tn || ('M' + h.id)} ${h.name} · ${h.label}`;
         const gr = document.createElement('span'); gr.className = 'ug';
-        gr.textContent = h.ctl === 'tot' ? `TOT ${fmt(h.tot)} · fires ${fmt(h.fireAt)}` : 'At my command · laid'; nm.appendChild(gr); row.appendChild(nm);
+        gr.textContent = h.ctl === 'tot' ? `TOT ${fmt(h.tot)} · fires ${fmt(h.fireAt)}` : 'At my command · ready'; nm.appendChild(gr); row.appendChild(nm);
         if (h.ctl === 'amc') { const f = document.createElement('button'); f.className = 'fire-btn'; f.textContent = 'FIRE'; f.addEventListener('click', () => fireHeld(h, simT)); row.appendChild(f); }
         const c = document.createElement('button'); c.textContent = 'Cancel';
-        c.addEventListener('click', () => { held.splice(held.indexOf(h), 1); log(`M${h.id} cancelled`); msg(fmMsg, `Mission ${h.id} cancelled.`); drawHeld(); });
+        c.addEventListener('click', () => { held.splice(held.indexOf(h), 1); log(`M${h.id} cancelled`); msg(fmMsg, radioLines.concat('Mission cancelled.').join('\n')); drawHeld(); });
         row.appendChild(c); L.appendChild(row);
       }
     }
@@ -3119,6 +3151,7 @@ void main(){
       if (tot && !ti.value) ti.value = fmt(Math.ceil((simT + 180) / 60) * 60);   // a suggestion: the next whole minute, 3 or more out
     }
     $('fm-type').addEventListener('change', syncCff); $('fm-control').addEventListener('change', syncCff); $('fm-unit').addEventListener('change', syncCff);
+    $('fm-grid').addEventListener('input', syncAlt); $('fm-grid').addEventListener('change', syncAlt);
     // Low / High angle (Lee, 2026-11-02: High is the default — most of this terrain needs it). Mortars are always high.
     let angle = 'high';
     function syncAngle() {
@@ -3419,7 +3452,13 @@ void main(){
       tickHeld();
       for (const m of missions) {
         if (m.done) continue;
-        if (!m.splash && simT >= m.t0 + m.tof - 5) { m.splash = true; log(`M${m.id} SPLASH`, { k: 'splash' }); }
+        if (!m.splash && simT >= m.t0 + m.tof - 5) {
+          m.splash = true; log(`M${m.id} SPLASH`, { k: 'splash' });
+          if (m.tn && m.high) radio('SPLASH, OVER.');   // ATP 3-09.30 para 4-92: high angle, aerial observer, or when requested
+        }
+        if (m.tn && !m.roundsComplete && m.mt !== 'adj' && simT >= m.t0 + (m.per - 1) * m.iv) {
+          m.roundsComplete = true; radio('ROUNDS COMPLETE, OVER.');   // ATP 3-09.30 para 4-93
+        }
         m.impacts.forEach((i, k) => { if (!i.done && simT >= i.t) { i.done = true; burst(i, m); for (const f of impactFns) f(i, m, k); } });
         for (let k = 0; k < m.shells.length; k++) {
           const f = (simT - (m.t0 + k * m.iv)) / m.tof, s = m.shells[k];
@@ -3517,7 +3556,7 @@ void main(){
       if (painting && !(placing || moving || picking)) { $('qf-grid').value = toGrid(E, N) || ''; quickFire(E, N); }
       else if (placing) { const err = placeAt(placing, E, N, 0); if (err) msg(placeMsg, err, 'bad'); placing = null; }
       else if (moving) moveUnit(moving, E, N, 0);
-      else if (picking) { $('fm-grid').value = toGrid(E, N); picking = false; msg(fmMsg, 'Target set. Press Send.'); }
+      else if (picking) { $('fm-grid').value = toGrid(E, N); picking = false; syncAlt(); msg(fmMsg, 'Target set. Press Send.'); }
     });
     addEventListener('keydown', e => { if (e.key === 'Escape' && painting) setPaint(false); });
     addEventListener('keydown', e => { if (e.key === 'Escape' && (placing || moving || picking)) { placing = moving = null; picking = false; msg(placeMsg, 'Cancelled.'); msg(fmMsg, ''); } });

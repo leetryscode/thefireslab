@@ -10,7 +10,7 @@ window.dataLayer = window.dataLayer || [];function gtag(){dataLayer.push(argumen
 <!-- End Google tag -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Kill Chain Sandbox — Fires Lab</title>
-<link rel="stylesheet" href="css/trainer.css?v=2026-12-30-obs">
+<link rel="stylesheet" href="css/trainer.css?v=2026-12-30-cff2">
 </head>
 <body>
 <canvas id="view" aria-label="3D terrain of Island Urban Terrain with the scenario sketch"></canvas>
@@ -147,27 +147,27 @@ window.dataLayer = window.dataLayer || [];function gtag(){dataLayer.push(argumen
       <p class="msg" id="qf-msg">No firing unit or flight: effects land at once. For painting effects.</p>
     </div>
     <div class="fsec">
-      <h3>Position firing units</h3>
-      <div class="row"><select id="place-type" aria-label="Unit type"></select><input id="place-cs" placeholder="Callsign" aria-label="Callsign" maxlength="20" style="width:120px"><button id="place-click">Click map</button></div>
-      <div class="row"><input id="place-grid" class="grid-in" placeholder="or grid: 4Q FJ 21500 55200" aria-label="Grid to place the unit at"><input id="place-alt" placeholder="alt m" aria-label="Altitude for an off-map unit" style="width:62px"><button id="place-go">Place</button></div>
-      <p class="msg" id="place-msg">Pick a type and a callsign, then Click map or type a grid. A grid off the map is fine for guns and LUCAS.</p>
-      <div class="ulist" id="ulist"></div>
-    </div>
-    <div class="fsec">
       <h3>Call for fire</h3>
       <!-- The Fire Mission Sim's call for fire, in spoken order (Lee, 2026-11-11): unit and type of mission, grid,
            then method of control. Mission types and controls are the sim's; see FIRES CFF in trainer.js. -->
       <div class="row split"><select id="fm-unit" aria-label="Unit called"></select>
         <select id="fm-type" aria-label="Type of mission"></select></div>
-      <div class="row"><input id="fm-grid" class="grid-in" placeholder="target grid" aria-label="Target grid"><button id="fm-pick">Pick on map</button></div>
-      <div class="row"><select id="fm-rds" aria-label="Rounds per tube"><option value="1">1 rd/tube</option><option value="2">2 rds/tube</option><option value="3" selected>3 rds/tube</option><option value="4">4 rds/tube</option><option value="6">6 rds/tube</option><option value="8">8 rds/tube</option><option value="12">12 rds/tube</option></select>
+      <div class="row"><input id="fm-grid" class="grid-in" placeholder="target grid" aria-label="Target grid"><span id="fm-alt" class="lbl" title="Altitude from the terrain at this grid">ALT —</span><button id="fm-pick">Pick on map</button></div>
+      <div class="row"><span class="lbl" id="fm-sheaf" title="Call for fire uses high explosive, fuze point detonating">HE/PD</span><select id="fm-rds" aria-label="Rounds per tube"><option value="1">1 rd/tube</option><option value="2">2 rds/tube</option><option value="3" selected>3 rds/tube</option><option value="4">4 rds/tube</option><option value="6">6 rds/tube</option><option value="8">8 rds/tube</option><option value="12">12 rds/tube</option></select>
         <span class="lbl" id="fm-shape" hidden></span></div>
       <div class="row"><span class="lbl">Angle</span><button id="fm-high" aria-pressed="true" title="High angle: steep, clears buildings, longer time of flight">High</button><button id="fm-low" aria-pressed="false">Low</button></div>
       <div class="row"><select id="fm-control" aria-label="Method of control"><option value="ready">When ready</option><option value="amc">At my command</option><option value="tot">Time on target</option></select>
         <input id="fm-tot" placeholder="T+MM:SS" aria-label="Time on target, sim clock" maxlength="9" style="width:84px" hidden autocomplete="off">
         <button id="fm-fire" class="fire-btn">Send</button></div>
-      <p class="msg" id="fm-msg"></p>
+      <p class="msg" id="fm-msg" role="status" aria-live="polite"></p>
       <div class="ulist" id="fm-held"></div>
+    </div>
+    <div class="fsec">
+      <h3>Position firing units</h3>
+      <div class="row"><select id="place-type" aria-label="Unit type"></select><input id="place-cs" placeholder="Callsign" aria-label="Callsign" maxlength="20" style="width:120px"><button id="place-click">Click map</button></div>
+      <div class="row"><input id="place-grid" class="grid-in" placeholder="or grid: 4Q FJ 21500 55200" aria-label="Grid to place the unit at"><input id="place-alt" placeholder="alt m" aria-label="Altitude for an off-map unit" style="width:62px"><button id="place-go">Place</button></div>
+      <p class="msg" id="place-msg">Pick a type and a callsign, then Click map or type a grid. A grid off the map is fine for guns and LUCAS.</p>
+      <div class="ulist" id="ulist"></div>
     </div>
     <p class="hint">Unit figures (range, time of flight, dispersion, rate) are unclassified placeholders until replaced with real values. Trajectories are drawn for the eye, not ballistic.</p>
   </div>
