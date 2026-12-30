@@ -1,14 +1,16 @@
 /* Kill Chain Sandbox (formerly FiST Trainer; storage keys and the scenario format keep "fist") — instructor view: terrain, OPs and viewshed, fires, OPFOR editor, banner and panels.
    The Fires Lab, Catherine Lake Creations LLC. Data comes from data/ through load(). */
 (async function () {
-  // BOOT: completion comes from the builders, never a deadline. Keep the
-  // welcome menu usable during loading, but lock the exercise underneath.
+  const { STUDENT, NET, NET_CS, NET_CODE, WELCOME } = window.trainerEntry;
+  const mode = await WELCOME.choice;
+  const demo = mode === 'demo';
+  // After the mode choice, lock the viewport until the builders and first frames are ready.
   const BOOT = (() => {
     const box = document.getElementById('loading'), log = document.getElementById('bt-log');
     const status = document.getElementById('bt-status'), retry = document.getElementById('bt-retry');
     const welcome = document.getElementById('welcome');
     const steps = { terrain: 'Terrain', imagery: 'Imagery', city: 'City and sight lines',
-      roads: 'Street network', friendly: 'Friendly positions', warm: 'First frames' };
+      roads: 'Street network', friendly: demo ? 'Hilltop viewpoint' : 'Friendly positions', warm: 'First frames' };
     const rows = {}, times = {}, after = [];
     // Defer large model downloads with stand-ins. Aircraft without placeholders
     // still load immediately; large models wait until the ground composite finishes.
@@ -133,7 +135,7 @@
     const joining = q.get('role') === 'student' || q.has('join');
     let saved = false;
     try { saved = !!localStorage.getItem(STORE.opfor); } catch (e) {}
-    if (!joining && !saved) {
+    if (!demo && !joining && !saved) {
       try {
         const s = await load(DEFAULT_SCENARIO, 'json');
         if (s && s.format === 'fist-scenario' && s.opfor && Array.isArray(s.opfor.groups) && Array.isArray(s.units) && validLPs(s.lps)) {
@@ -148,7 +150,7 @@
     }
   }
   // a student waits for the instructor's list
-  if (!(q => q.get('role') === 'student' || q.has('join'))(new URLSearchParams(location.search))) try { const s = JSON.parse(localStorage.getItem(OPS_KEY)); if (validOps(s)) SKETCH.ops = s; } catch (e) {}
+  if (!demo && !(q => q.get('role') === 'student' || q.has('join'))(new URLSearchParams(location.search))) try { const s = JSON.parse(localStorage.getItem(OPS_KEY)); if (validOps(s)) SKETCH.ops = s; } catch (e) {}
   if (!validOps(SKETCH.ops)) return BOOT.error('friendly', new Error('Invalid observer list'));
   let demGz = Uint8Array.from(atob(demJ.data), c => c.charCodeAt(0)).buffer;
   demJ = null;
@@ -240,70 +242,6 @@
     return /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)); })();
   window.__lite = LITE;
   document.body.classList.toggle('lite', LITE);
-  // ---- role (multiplayer plan, Trainer/notes/trainer-multiplayer.md, Lee 2026-11-11). ?role=student shows the student screen
-  //      (until rooms exist this is the only way in): the 2D map, OPs, UAS, Display basics, Rules, clock. No god's-eye 3D view,
-  //      no Play/Pause or speed, no Scenario, Fires or OPFOR panels, and nothing on the map that gives the enemy away
-  //      (enemy, enemy routes, civilians, bursts, smoke). Students see the battlefield only through an OP or a UAS feed.
-  //      Elements marked class="instr-only" in index.html are hidden for students by trainer.css.
-  const STUDENT = (q0 => q0.get('role') === 'student' || q0.has('join'))(new URLSearchParams(location.search));   // ?join=CODE is a student link
-  document.body.classList.toggle('role-student', STUDENT);
-  window.__role = STUDENT ? 'student' : 'instructor';
-  // ---- live session (multiplayer). ?room=CODE: an instructor hosts it (runs the whole sim); ?join=CODE&cs=CALLSIGN joins it
-  //      as a student. The link is the Cloudflare relay (ROOM, near the end of the file). NET.emit is filled in by ROOM while
-  //      hosting; otherwise (students and solo) it does nothing. A student in a session never writes the saved scenario.
-  //      2026-11-13 welcome screen: the student link is ?join=CODE (the welcome screen asks for a callsign if &cs= is missing;
-  //      ?role=student&room=CODE still works), and an instructor can start hosting at any time (hostSession, near ROOM), so
-  //      NET.room / NET.host / NET.cs can change after load. NET.client (and so NOSAVE) is fixed at load.
-  const NET = (() => {
-    const q = new URLSearchParams(location.search), room = NET_CODE(q.get('room') || q.get('join'));
-    let cs = NET_CS(q.get('cs'));
-    if (!cs && room && !STUDENT) cs = 'INSTRUCTOR';
-    return { room, host: !!room && !STUDENT, client: STUDENT && !!room, cs, emit() {} };
-  })();
-  function NET_CODE(s) { return (s || '').toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 16) || null; }
-  function NET_CS(s) { return (s || '').trim().toUpperCase().replace(/\s+/g, ' ').slice(0, 20); }
-  // ---- welcome screen (2026-11-13). A plain /trainer/ opens it: Start Sandbox (solo, as before), Host Live Session (solo
-  //      plus a session code: SESSION.hostSession near the end) or Join Live Session (code + callsign, then the page reloads as
-  //      ?join=CODE&cs=CALLSIGN). A student link ?join=CODE without &cs asks only for the callsign. It shows at once, before
-  //      the terrain loads; a choice that needs the trainer (host, join) waits in `act` until SESSION calls ready().
-  //      The callsign is remembered in localStorage ('fist-callsign'): the one thing a student writes, a preference only.
-  const WELCOME = (() => {
-    const $ = id => document.getElementById(id), wl = $('welcome'), form = $('wl-form');
-    const setQuery = p => { const u = new URL(location.href); for (const [k, v] of Object.entries(p)) { if (v == null) u.searchParams.delete(k); else u.searchParams.set(k, v); } history.replaceState(null, '', u); };
-    const base = () => location.origin + location.pathname;
-    const relayQ = (r => r ? '&relay=' + encodeURIComponent(r) : '')(new URLSearchParams(location.search).get('relay'));   // links carry &relay= on
-    let act = null, run = null;
-    const want = a => { if (run) run(a); else act = a; };
-    let lastCs = ''; try { lastCs = localStorage.getItem('fist-callsign') || ''; } catch {}
-    function show(mode) {
-      wl.hidden = false;
-      const joinOnly = mode === 'callsign';
-      $('wl-main').hidden = mode !== 'main'; form.hidden = mode === 'main';
-      $('wl-code-l').hidden = joinOnly;
-      $('wl-form-t').textContent = joinOnly ? 'Join Multiplayer Session ' + NET.room : 'Join Multiplayer Session';
-      $('wl-msg').textContent = '';
-      $('wl-cs').value = $('wl-cs').value || lastCs;
-      if (mode === 'main') $('wl-start').focus();
-      else (joinOnly || $('wl-code').value ? $('wl-cs') : $('wl-code')).focus();
-    }
-    const close = () => { wl.hidden = true; };
-    $('wl-start').addEventListener('click', close);
-    $('wl-host').addEventListener('click', () => { close(); want('host'); });
-    $('wl-join').addEventListener('click', () => show('join'));
-    $('wl-back').addEventListener('click', () => { if (STUDENT) location.href = base() + (relayQ ? '?' + relayQ.slice(1) : ''); else show('main'); });
-    form.addEventListener('submit', e => {
-      e.preventDefault();
-      const cs = NET_CS($('wl-cs').value), code = STUDENT ? NET.room : NET_CODE($('wl-code').value);
-      if (!code) { $('wl-msg').textContent = 'Enter the session code your instructor gave you.'; $('wl-code').focus(); return; }
-      if (!cs) { $('wl-msg').textContent = 'Enter a callsign, so others know who you are.'; $('wl-cs').focus(); return; }
-      try { localStorage.setItem('fist-callsign', cs); } catch {}
-      if (!STUDENT) { location.href = base() + '?join=' + encodeURIComponent(code) + '&cs=' + encodeURIComponent(cs) + relayQ; return; }   // the student screen needs a fresh load
-      NET.cs = cs; setQuery({ cs }); close(); want('join');
-    });
-    if (STUDENT && NET.room && !NET.cs) show('callsign');
-    else if (!STUDENT && !NET.room) show('main');
-    return { setQuery, base, relayQ, show, ready(f) { run = f; if (act) { const a = act; act = null; f(a); } } };
-  })();
   const NOSAVE = NET.client;
   window.__net = NET;
   // ---- edge smoothing (2026-11-04, under comparison): 'msaa' is the browser's 4x (default), 'fxaa' a cheaper pass over the
@@ -1060,7 +998,7 @@ vec3 gradeGround(vec3 base, vec3 lit){
   const navTyping = () => { const a = document.activeElement; return !!a && /INPUT|SELECT|TEXTAREA/.test(a.tagName); };
   addEventListener('keydown', e => {
     navShift = e.shiftKey;
-    if (obs || navTyping() || e.ctrlKey || e.metaKey || e.altKey || !NAV_CODES.has(e.code)) return;
+    if (demo || obs || navTyping() || e.ctrlKey || e.metaKey || e.altKey || !NAV_CODES.has(e.code)) return;
     navKeys.add(e.code); e.preventDefault();
   });
   addEventListener('keyup', e => { navShift = e.shiftKey; navKeys.delete(e.code); });
@@ -1082,7 +1020,7 @@ vec3 gradeGround(vec3 base, vec3 lit){
   const retPos = new THREE.Vector3();
   canvas.addEventListener('pointerdown', e => {
     rotDrag = null;
-    if (obs || !controls.enabled || !controls.enableRotate) return;
+    if (demo || obs || !controls.enabled || !controls.enableRotate) return;
     let rot;
     if (e.pointerType === 'touch') rot = e.isPrimary && controls.touches.ONE === THREE.TOUCH.ROTATE;
     else {                              // OrbitControls swaps rotate and pan when Ctrl, Shift or Cmd is held
@@ -2339,6 +2277,27 @@ float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
     }
     return { grp };
   })();
+  if (demo) {
+    controls.enabled = false;
+    groups.grid.visible = groups.sketch.visible = false;
+    BOOT.done('friendly');
+    const { startTour } = await import('./coast-demo.mjs');
+    const mount = SKETCH.ops.find(o => o.name === 'OP Volcano');
+    const hill = toLocal(mount.e, mount.n);
+    const tour = startTour(camera, hill, heightAt);
+    BOOT.after(tour.show);
+    let previous = performance.now();
+    function drawDemo(now) {
+      const gap = now - previous; previous = now;
+      tour.update(Math.min(gap, 100));
+      sky.position.copy(camera.position); WATER.time.value = now / 1000;
+      CITY.treeTick([camera]); GROUND.update([camera]);
+      if (!glLost) { if (FXAA) FXAA.render(scene, camera); else renderer.render(scene, camera); }
+      BOOT.frame(gap); requestAnimationFrame(drawDemo);
+    }
+    requestAnimationFrame(drawDemo);
+    return;
+  }
   { const tb = document.getElementById('tg-bldg'), tt = document.getElementById('tg-trees');
     if (tb) toggle('tg-bldg', on => CITY.set('buildings', on));
     if (tt) toggle('tg-trees', on => CITY.set('trees', on));
@@ -3567,7 +3526,7 @@ void main(){
   })();
   window.__fires = FIRES.debug; window.__view = { camera, controls, toLocal, heightAt, renderer, scene }; window.__firesHook = () => { FIRES.onExaggeration(); if (typeof OPFOR !== 'undefined') OPFOR.onExaggeration(); };
   // Optional instructor free-camera bookmarks. Never move an observer or feed.
-  if (!STUDENT) {
+  if (mode === 'solo') {
     const tour = new URLSearchParams(location.search).get('tour');
     const view = new Map([
       ['1', [-1480, 377, -185, -1615, 6, -520]],
@@ -3578,17 +3537,17 @@ void main(){
       ['convention', [-154, 161, 534, -294, 25, 318]],
       ['park', [-1010, 300, 1001, -1570, 4, 355]],
     ]).get(tour);
-    if (view) document.getElementById('wl-start').addEventListener('click', () => {
+    if (view) BOOT.after(() => {
       camera.position.set(view[0], view[1], view[2]); controls.target.set(view[3], view[4], view[5]);
-    }, { once: true });
-    if (tour === 'sun') document.getElementById('wl-start').addEventListener('click', () => {
+    });
+    if (tour === 'sun') BOOT.after(() => {
       const mount = SKETCH.ops.find(o => o.kind === 'camera');
       if (!mount) return;
       enterObserver(mount);
       yaw = Math.atan2(SUN_POSITION.x, -SUN_POSITION.z);
       pitch = Math.atan2(SUN_POSITION.y, Math.hypot(SUN_POSITION.x, SUN_POSITION.z));
       applyLook();
-    }, { once: true });
+    });
   }
 
 
@@ -8346,7 +8305,7 @@ void main(){
 
     // Don't advertise an instructor map that may still fail to load. Student
     // links and callsign submissions connect as before.
-    WELCOME.ready(a => { if (a === 'host') BOOT.after(() => hostSession(newCode())); else openRoom(); });
+    if (mode === 'host') BOOT.after(() => hostSession(newCode()));
     if (NET.room && NET.cs) {
       if (NET.host) BOOT.after(openRoom);
       else openRoom();

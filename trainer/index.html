@@ -10,12 +10,12 @@ window.dataLayer = window.dataLayer || [];function gtag(){dataLayer.push(argumen
 <!-- End Google tag -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Kill Chain Sandbox — Fires Lab</title>
-<link rel="stylesheet" href="css/trainer.css?v=2026-12-30-cff2">
+<link rel="stylesheet" href="css/trainer.css?v=coast-demo-2">
 </head>
-<body>
+<body class="choosing">
 <canvas id="view" aria-label="3D terrain of Island Urban Terrain with the scenario sketch"></canvas>
 <div id="labels"></div>
-<div id="loading">
+<div id="loading" hidden>
   <div class="bt-card">
     <div class="bt-title">Kill Chain Sandbox</div>
     <div id="bt-log">Loading terrain…</div>
@@ -248,7 +248,8 @@ window.dataLayer = window.dataLayer || [];function gtag(){dataLayer.push(argumen
   <div class="wl-card">
     <h1 id="wl-title">Kill Chain Sandbox</h1>
     <div id="wl-main">
-      <button class="wl-opt wl-big" id="wl-start" type="button"><span class="wl-t">Start Sandbox</span><span class="wl-d">Explore the full exercise on your own. You can host a live session later.</span></button>
+      <button class="wl-opt wl-big" id="wl-demo" type="button"><span class="wl-t">Watch demo</span><span class="wl-d">Fly along the Waikīkī coast and visit OP Volcano. Advance at your own pace.</span></button>
+      <button class="wl-opt" id="wl-start" type="button"><span class="wl-t">Start Sandbox</span><span class="wl-d">Explore on your own.</span></button>
       <div class="wl-row">
         <button class="wl-opt" id="wl-host" type="button"><span class="wl-t">Host Multiplayer Session</span><span class="wl-d">Run the exercise as instructor. Share the session code with your students.</span></button>
         <button class="wl-opt" id="wl-join" type="button"><span class="wl-t">Join Multiplayer Session</span><span class="wl-d">Enter a code to join as an observer, UAS operator or command post. Map view only.</span></button>
@@ -291,11 +292,21 @@ window.dataLayer = window.dataLayer || [];function gtag(){dataLayer.push(argumen
     <div id="rules-b" class="rules-b"></div>
   </div>
 </div>
+<section id="coast-tour" hidden aria-label="Guided coast demo">
+  <div class="coast-glass" aria-hidden="true"></div>
+  <div class="coast-strip">
+    <span id="coast-title" aria-live="polite"></span>
+    <button id="coast-back" type="button">Back</button>
+    <button id="coast-next" type="button"></button>
+    <button id="coast-exit" type="button">Exit demo</button>
+  </div>
+</section>
+<script src="js/entry.js?v=coast-demo-1"></script>
 <script src="vendor/three.min.js"></script>
 <script src="vendor/OrbitControls.js"></script>
 <script src="vendor/GLTFLoader.js"></script>
 <script src="vendor/fatlines.js"></script>
-<script src="js/trainer.js?v=2026-12-30-spacing"></script>
+<script src="js/trainer.js?v=coast-demo-2"></script>
 <script>
   window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
 </script>

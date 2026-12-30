@@ -521,7 +521,25 @@ a.tb-name:hover { color: var(--brass); }
 #room-who li.empty { font: 400 13px var(--font-body); letter-spacing: 0; text-transform: none; color: var(--dim); white-space: normal; }
 .ug.ctl { flex-basis: 100%; }
 
-/* ---- Welcome screen and live sessions. Start Sandbox is the big default; Host / Join beside it. */
+/* Entry precedes the loading screen; the guided tour owns its viewport. */
+body.choosing > :not(#welcome),
+body.coast-demo > :not(#view):not(#coast-tour):not(#loading):not(#gl-lost) { display: none !important; }
+#coast-tour { position: fixed; inset: 0; z-index: 8; touch-action: manipulation; }
+#coast-tour[hidden] { display: none; }
+.coast-strip { position: absolute; bottom: max(12px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: calc(100% - 20px); box-sizing: border-box; display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px; background: #151e19; border: 1px solid #657167; border-radius: 6px; color: var(--ink); }
+.coast-strip button { padding: 7px 11px; }
+#coast-next { background: var(--brass); color: #171b15; font-weight: 700; }
+#coast-title { padding: 0 6px; font: 600 17px var(--font-head); }
+.coast-glass { position: absolute; inset: 0; pointer-events: none; opacity: var(--glass, 0);
+  background: radial-gradient(circle closest-side, transparent 89%, #070907 90%); }
+.coast-marker { position: absolute; transform: translate(-50%, -100%); color: white; font: 600 15px var(--font-head);
+  background: #1b2923; border-bottom: 3px solid var(--brass); border-radius: 4px; padding: 4px 8px; pointer-events: none; }
+@media (max-width: 620px) {
+  .coast-strip { flex-wrap: wrap; justify-content: center; }
+  #coast-title { width: 100%; text-align: center; }
+}
 #welcome { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px;
   background: rgba(6, 8, 5, 0.72); backdrop-filter: blur(4px); overflow-y: auto; }
 #welcome[hidden] { display: none; }
