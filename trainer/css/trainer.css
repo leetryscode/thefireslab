@@ -523,9 +523,11 @@ a.tb-name:hover { color: var(--brass); }
 
 /* Entry precedes the loading screen; the guided tour owns its viewport. */
 body.choosing > :not(#welcome),
-body.coast-demo > :not(#view):not(#coast-tour):not(#loading):not(#gl-lost):not(#topbar):not(#obsbar):not(#br-dock):not(.readout):not(#labels):not(#symlabels):not(#oplabels) { display: none !important; }
+body.coast-demo > :not(#view):not(#coast-tour):not(#loading):not(#gl-lost):not(#topbar):not(#obsbar):not(#br-dock):not(.readout):not(#labels):not(#symlabels):not(#oplabels):not(#reticle) { display: none !important; }
 body.coast-demo #obsbar { z-index: 21; }
 body.coast-demo #labels, body.coast-demo #symlabels, body.coast-demo #oplabels { z-index: 9; }
+body.coast-demo #reticle { z-index: 7; }
+body.coast-demo.coast-binos .coast-glass { opacity: 0; }
 body.coast-demo #bino.demo-cue { outline: 2px solid var(--brass); outline-offset: 3px; }
 body.coast-demo .coast-strip { bottom: max(52px, calc(env(safe-area-inset-bottom) + 46px)); }
 #coast-tour { position: fixed; inset: 0; z-index: 8; touch-action: manipulation; }

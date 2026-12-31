@@ -4979,12 +4979,14 @@ void main(){
         });
         if (s0 !== null) eachDismount(g, t, (i, x, z, hd, down) => { const y = waterAt(x, z) ? 0 : heightAt(x, z) * ex; foot.add(x, y, z, hd, down); pips.add(x, y + 1, z, down ? -PIP_FOOT : PIP_FOOT); });
         if (!leadPos) leadPos = anyPos;          // all struck: the symbol stays on the wrecks
-        const showSym = !!leadPos && !obs && showEnemy && showSyms;
+        const godEye = !obs && !(coastTour && coastTour.atOP);
+        const showSym = !!leadPos && godEye && showEnemy && showSyms;
         v.sym.visible = showSym;
         if (showSym) v.sym.position.set(leadPos.x, leadPos.y + 30, leadPos.z);
       }
-      foot.end(); pips.end(!obs && showEnemy && showSyms); identTick(); updateWakes(t); animFx(t);
-      root.visible = showEnemy || (STUDENT && !!obs); lines.visible = !obs && showRoutes; handles.visible = !obs && showRoutes;
+      const godEye = !obs && !(coastTour && coastTour.atOP);
+      foot.end(); pips.end(godEye && showEnemy && showSyms); identTick(); updateWakes(t); animFx(t);
+      root.visible = showEnemy || (STUDENT && !!obs); lines.visible = godEye && showRoutes; handles.visible = godEye && showRoutes;
       if (++tickN % 15 === 0) updateStatuses();
     }
     // Screen names, after the camera has moved for this frame. Projecting them inside tick() left them
@@ -7701,11 +7703,12 @@ void main(){
   let coastTour = null;
   if (demo) {
     controls.enabled = false;
-    const { startTour } = await import('./coast-demo.mjs?v=overview-framing-1');
+    const { startTour } = await import('./coast-demo.mjs?v=op-binos-1');
     const mount = SKETCH.ops.find(o => o.name === 'OP Volcano');
     if (!mount) return BOOT.error('friendly', new Error('OP Volcano missing'));
     const hill = toLocal(mount.e, mount.n);
     coastTour = startTour(camera, hill, heightAt);
+    window.__coastTour = coastTour;
     BOOT.after(coastTour.show);
   }
   // ---- render loop with label projection
@@ -8399,11 +8402,17 @@ void main(){
     RES.beforeDraw();
     PERF.begin();
     PERF.time('fires', () => FIRES.tick(dt));
+    if (coastTour) {
+      coastTour.update(Math.min(dt * 1000, 100));
+      const glass = coastTour.binoculars;
+      if (reticle.hidden === glass) { reticle.hidden = !glass; if (glass) drawReticle(); }
+      document.body.classList.toggle('coast-binos', glass);
+    }
     PERF.time('opfor', () => OPFOR.tick());
     PERF.time('uas', () => UAS.tick());
     PERF.time('civ', () => CIV.tick(FIRES.debug.simT, UAS.feedFocus()));
-    if (coastTour) coastTour.update(Math.min(dt * 1000, 100));
-    else if (!obs) { navTick(dt); controls.update(); } else obsTick(dt); reticleTick(); sky.position.copy(camera.position); WATER.time.value = now / 1000;
+    if (!coastTour) { if (!obs) { navTick(dt); controls.update(); } else obsTick(dt); }
+    reticleTick(); sky.position.copy(camera.position); WATER.time.value = now / 1000;
     const cams = [camera, ...UAS.feedCams()];
     PERF.time('trees', () => { CITY.treeTick(cams); GROUND.update(cams); OPFOR.farTick(cams); });
     if (!glLost) {

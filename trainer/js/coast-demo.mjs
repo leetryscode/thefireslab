@@ -95,7 +95,7 @@ export function startTour(camera, hill, heightAt) {
     }
   });
   camera.updateProjectionMatrix(); settle();
-  return { update, show() {
+  return { update, get atOP() { return stop >= 2; }, get binoculars() { return stop === 3 && !flight; }, show() {
     // Use the trainer's own toolbar and observer controls. The tour owns navigation.
     topbar.inert = true;
     document.querySelector('#br-dock').inert = true;
