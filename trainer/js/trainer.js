@@ -129,13 +129,24 @@
   let setOps = () => {};                // replaced once the OP list and viewshed menu exist
   // A browser with nothing saved yet starts on Amphibious Assault, 10 Nov. A saved scenario stays: it lives in
   // localStorage and is restored on later visits. Joining never writes localStorage.
+  // Watch demo loads OP Demo Scenario into memory only, so a saved sandbox exercise stays as it was.
   const DEFAULT_SCENARIO = 'scenarios/amphibious-assault-10-nov.json';
+  const DEMO_SCENARIO_FILE = 'scenarios/op-demo.json';
+  let DEMO_SCENARIO = null;
   {
     const q = new URLSearchParams(location.search);
     const joining = q.get('role') === 'student' || q.has('join');
     let saved = false;
     try { saved = !!localStorage.getItem(STORE.opfor); } catch (e) {}
-    if (!demo && !joining && !saved) {
+    if (demo) {
+      try {
+        const s = await load(DEMO_SCENARIO_FILE, 'json');
+        if (!(s && s.format === 'fist-scenario' && s.version === 1 && s.opfor && Array.isArray(s.opfor.groups) && Array.isArray(s.units) && validLPs(s.lps) && (s.ops === undefined || validOps(s.ops))))
+          throw new Error('Invalid demo scenario');
+        DEMO_SCENARIO = s;
+        if (validOps(s.ops)) SKETCH.ops = s.ops;
+      } catch (e) { BOOT.error('friendly', e); throw e; }
+    } else if (!joining && !saved) {
       try {
         const s = await load(DEFAULT_SCENARIO, 'json');
         if (s && s.format === 'fist-scenario' && s.opfor && Array.isArray(s.opfor.groups) && Array.isArray(s.units) && validLPs(s.lps)) {
@@ -242,7 +253,7 @@
     return /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)); })();
   window.__lite = LITE;
   document.body.classList.toggle('lite', LITE);
-  const NOSAVE = NET.client;
+  const NOSAVE = NET.client || demo;
   window.__net = NET;
   // ---- edge smoothing (2026-11-04, under comparison): 'msaa' is the browser's 4x (default), 'fxaa' a cheaper pass over the
   //      finished picture, 'off' none. ?aa=msaa / ?aa=fxaa / ?aa=off in the address. It must be chosen before the page's GPU
@@ -2279,24 +2290,7 @@ float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
   })();
   if (demo) {
     controls.enabled = false;
-    groups.grid.visible = groups.sketch.visible = false;
-    BOOT.done('friendly');
-    const { startTour } = await import('./coast-demo.mjs?v=overview-framing-1');
-    const mount = SKETCH.ops.find(o => o.name === 'OP Volcano');
-    const hill = toLocal(mount.e, mount.n);
-    const tour = startTour(camera, hill, heightAt);
-    BOOT.after(tour.show);
-    let previous = performance.now();
-    function drawDemo(now) {
-      const gap = now - previous; previous = now;
-      tour.update(Math.min(gap, 100));
-      sky.position.copy(camera.position); WATER.time.value = now / 1000;
-      CITY.treeTick([camera]); GROUND.update([camera]);
-      if (!glLost) { if (FXAA) FXAA.render(scene, camera); else renderer.render(scene, camera); }
-      BOOT.frame(gap); requestAnimationFrame(drawDemo);
-    }
-    requestAnimationFrame(drawDemo);
-    return;
+    groups.grid.visible = false;
   }
   { const tb = document.getElementById('tg-bldg'), tt = document.getElementById('tg-trees');
     if (tb) toggle('tg-bldg', on => CITY.set('buildings', on));
@@ -3519,7 +3513,9 @@ void main(){
     });
     addEventListener('keydown', e => { if (e.key === 'Escape' && painting) setPaint(false); });
     addEventListener('keydown', e => { if (e.key === 'Escape' && (placing || moving || picking)) { placing = moving = null; picking = false; msg(placeMsg, 'Cancelled.'); msg(fmMsg, ''); } });
-    let savedUnits = null; try { savedUnits = JSON.parse(localStorage.getItem(STORE.units)); } catch (e) {}
+    let savedUnits = null;
+    if (demo && DEMO_SCENARIO) savedUnits = DEMO_SCENARIO.units;
+    else try { savedUnits = JSON.parse(localStorage.getItem(STORE.units)); } catch (e) {}
     if (Array.isArray(savedUnits) && !NET.client) for (const u of savedUnits) if (TYPES[u.type]) addUnit(u.type, u.e, u.n, u.alt, u.cs);
     drawUnits();
     return { tick, linkUAS(api) { UL = api; }, lpsChanged: drawUnits, onImpact: f => impactFns.push(f), onExaggeration() { for (const u of units) placeSprite(u); }, blast(e, n, size, y, kind) { burst({ e, n, y, t: simT }, { t: { burst: size }, kind }); }, netShot, log, setUnits, debug: { QF, quicks, quickFire, tick, unitList, units, get speed() { return speed; }, set speed(v) { speed = Math.max(0, +v || 0); }, missions, fx, parseGrid, toGrid, addUnit, TYPES, BAL, maskRound, syncAngle, unitGroup, arcGroup, fxGroup, get simT() { return simT; }, set simT(v) { simT = Math.max(0, +v || 0); } } };
@@ -3596,7 +3592,15 @@ void main(){
     // ---- persistence (this browser; the Scenario panel writes the same data to a file)
     const snapshot = () => ({ nextId, groups: groups.map(g => ({ id: g.id, name: g.name, folder: g.folder || undefined, units: g.units, route: g.route, start: g.start, land: g.land, water: g.water, gap: g.gap, carrier: g.carrier, offShip: g.offShip, unload: g.unload, offload: g.offload, q: g.q, parent: g.parent || null, splitAt: g.splitAt, join: g.join || null, roads: g.roads !== false, loose: g.loose })) });
     function save() { if (NOSAVE) return; try { localStorage.setItem(KEY, JSON.stringify(snapshot())); } catch (e) {} }
-    function load() { if (NET.client) return; try { const o = JSON.parse(localStorage.getItem(KEY)); if (o && Array.isArray(o.groups)) { groups = o.groups; nextId = o.nextId || groups.length + 1; } } catch (e) {} }
+    function load() {
+      if (NET.client) return;
+      if (demo && DEMO_SCENARIO && DEMO_SCENARIO.opfor) {
+        const o = JSON.parse(JSON.stringify(DEMO_SCENARIO.opfor));
+        if (Array.isArray(o.groups)) { groups = o.groups; nextId = o.nextId || groups.length + 1; }
+        return;
+      }
+      try { const o = JSON.parse(localStorage.getItem(KEY)); if (o && Array.isArray(o.groups)) { groups = o.groups; nextId = o.nextId || groups.length + 1; } } catch (e) {}
+    }
 
     // ---- motion profile: arc length vs time along the route, speed by land or water
     function fullRoute(g, d = 0) {             // own points, then (if rejoined) the rest of the route it joins
@@ -6132,6 +6136,7 @@ void main(){
     // a room's student starts with none: it gets the host's
     // Even a saved list must wait until the controls below are initialized.
     const initialLPs = NET.client ? Promise.resolve({ lps: [] }) :
+      demo && DEMO_SCENARIO ? Promise.resolve({ lps: DEMO_SCENARIO.lps }) :
       Array.isArray(savedLPs) ? Promise.resolve({ lps: savedLPs }) : load('uas.json', 'json');
     initialLPs.then(j => {
       if (!validLPs(j.lps)) throw new Error('Invalid launch point list');
@@ -7692,6 +7697,17 @@ void main(){
     window.__rules = { open };
   })();
 
+  // ---- guided coast demo: keep Astra's camera stops, and run the OP Demo Scenario underneath them
+  let coastTour = null;
+  if (demo) {
+    controls.enabled = false;
+    const { startTour } = await import('./coast-demo.mjs?v=overview-framing-1');
+    const mount = SKETCH.ops.find(o => o.name === 'OP Volcano');
+    if (!mount) return BOOT.error('friendly', new Error('OP Volcano missing'));
+    const hill = toLocal(mount.e, mount.n);
+    coastTour = startTour(camera, hill, heightAt);
+    BOOT.after(coastTour.show);
+  }
   // ---- render loop with label projection
   const v = new THREE.Vector3();
   BOOT.after(liteNote);                // the boot screen (BOOT, at the top) lifts itself once everything is in and drawing smoothly
@@ -8386,7 +8402,8 @@ void main(){
     PERF.time('opfor', () => OPFOR.tick());
     PERF.time('uas', () => UAS.tick());
     PERF.time('civ', () => CIV.tick(FIRES.debug.simT, UAS.feedFocus()));
-    if (!obs) { navTick(dt); controls.update(); } else obsTick(dt); reticleTick(); sky.position.copy(camera.position); WATER.time.value = now / 1000;
+    if (coastTour) coastTour.update(Math.min(dt * 1000, 100));
+    else if (!obs) { navTick(dt); controls.update(); } else obsTick(dt); reticleTick(); sky.position.copy(camera.position); WATER.time.value = now / 1000;
     const cams = [camera, ...UAS.feedCams()];
     PERF.time('trees', () => { CITY.treeTick(cams); GROUND.update(cams); OPFOR.farTick(cams); });
     if (!glLost) {

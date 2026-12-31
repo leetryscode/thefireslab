@@ -1,0 +1,480 @@
+{
+ "format": "fist-scenario",
+ "version": 1,
+ "name": "OP Demo Scenario",
+ "opfor": {
+  "nextId": 50,
+  "groups": [
+   {
+    "id": 36,
+    "name": "ZBD",
+    "units": [
+     {
+      "type": "zbd",
+      "n": 12
+     }
+    ],
+    "route": [
+     {
+      "e": 621695,
+      "n": 2352268,
+      "form": "line",
+      "w": 549,
+      "ang": -2.8091049696553716
+     },
+     {
+      "e": 622260,
+      "n": 2352230,
+      "w": 559,
+      "ang": -2.8764266849229
+     },
+     {
+      "e": 622590,
+      "n": 2352085,
+      "form": "line",
+      "w": 729,
+      "ang": 2.76420699028765
+     },
+     {
+      "e": 622669,
+      "n": 2351970,
+      "w": 744,
+      "ang": 2.6240539027816556
+     }
+    ],
+    "start": 0,
+    "land": 15,
+    "water": 22,
+    "gap": 50,
+    "carrier": null,
+    "parent": null,
+    "join": null,
+    "roads": false
+   },
+   {
+    "id": 41,
+    "name": "ZTD",
+    "units": [
+     {
+      "type": "ztd",
+      "n": 7
+     }
+    ],
+    "route": [
+     {
+      "e": 622408,
+      "n": 2352030,
+      "form": "line",
+      "w": 446,
+      "ang": 3.0849877753729458
+     },
+     {
+      "e": 622632,
+      "n": 2351409,
+      "w": 182,
+      "ang": 1.9531558001583735
+     }
+    ],
+    "start": 0,
+    "land": 25,
+    "water": 20,
+    "gap": 50,
+    "carrier": null,
+    "parent": null,
+    "join": null,
+    "roads": false
+   },
+   {
+    "id": 42,
+    "name": "ZTD",
+    "units": [
+     {
+      "type": "ztd",
+      "n": 6
+     }
+    ],
+    "route": [
+     {
+      "e": 622357,
+      "n": 2352547,
+      "form": "line",
+      "w": 447,
+      "ang": -2.5500293029988046
+     },
+     {
+      "e": 622808,
+      "n": 2352623
+     }
+    ],
+    "start": 0,
+    "land": 23,
+    "water": 20,
+    "gap": 50,
+    "carrier": null,
+    "parent": null,
+    "join": null,
+    "roads": false
+   },
+   {
+    "id": 43,
+    "name": "LCU",
+    "units": [
+     {
+      "type": "lcu",
+      "n": 3
+     }
+    ],
+    "route": [
+     {
+      "e": 622086,
+      "n": 2352212,
+      "form": "line",
+      "w": 357,
+      "ang": -2.9460076567515143
+     },
+     {
+      "e": 622114,
+      "n": 2352216,
+      "form": "line",
+      "w": 353,
+      "ang": -2.967579289613637
+     }
+    ],
+    "start": 0,
+    "land": 0,
+    "water": 18,
+    "gap": 150,
+    "carrier": null,
+    "offload": 30,
+    "parent": null,
+    "join": null,
+    "roads": true
+   },
+   {
+    "id": 44,
+    "name": "ZBD",
+    "units": [
+     {
+      "type": "zbd",
+      "n": 6
+     }
+    ],
+    "route": [
+     {
+      "e": 622249,
+      "n": 2352307,
+      "form": "line",
+      "w": 535,
+      "ang": -2.8576475404239243
+     },
+     {
+      "e": 622802,
+      "n": 2351863,
+      "w": 739,
+      "ang": 2.9057083240229424
+     }
+    ],
+    "start": 0,
+    "land": 40,
+    "water": 20,
+    "gap": 50,
+    "carrier": null,
+    "parent": null,
+    "join": null,
+    "roads": false
+   },
+   {
+    "id": 45,
+    "name": "PLZ-05",
+    "units": [
+     {
+      "type": "plz",
+      "n": 2
+     },
+     {
+      "type": "inf",
+      "n": 10
+     }
+    ],
+    "route": [
+     {
+      "e": 622083,
+      "n": 2352390
+     },
+     {
+      "e": 622389,
+      "n": 2352367,
+      "form": "line",
+      "w": 330
+     },
+     {
+      "e": 622508,
+      "n": 2351943,
+      "form": "line",
+      "w": 116,
+      "ang": 1.6793484506782972
+     }
+    ],
+    "start": 0,
+    "land": 40,
+    "water": 0,
+    "gap": 50,
+    "carrier": 43,
+    "offShip": 0,
+    "q": 0,
+    "parent": null,
+    "join": null,
+    "roads": false
+   },
+   {
+    "id": 46,
+    "name": "HQ-17",
+    "units": [
+     {
+      "type": "hq17",
+      "n": 1
+     },
+     {
+      "type": "inf",
+      "n": 24
+     }
+    ],
+    "route": [
+     {
+      "e": 622114,
+      "n": 2352216
+     },
+     {
+      "e": 622457,
+      "n": 2352251
+     },
+     {
+      "e": 622469,
+      "n": 2352065
+     }
+    ],
+    "start": 0,
+    "land": 40,
+    "water": 0,
+    "gap": 50,
+    "carrier": 43,
+    "offShip": 1,
+    "q": 0,
+    "parent": null,
+    "join": null,
+    "roads": false
+   },
+   {
+    "id": 47,
+    "name": "Fuel Truck",
+    "units": [
+     {
+      "type": "fuel",
+      "n": 2
+     },
+     {
+      "type": "inf",
+      "n": 12
+     }
+    ],
+    "route": [
+     {
+      "e": 622145,
+      "n": 2352042
+     },
+     {
+      "e": 622302,
+      "n": 2352055
+     },
+     {
+      "e": 622213,
+      "n": 2352441
+     },
+     {
+      "e": 622712,
+      "n": 2352397
+     },
+     {
+      "e": 622738,
+      "n": 2352263
+     }
+    ],
+    "start": 0,
+    "land": 40,
+    "water": 0,
+    "gap": 50,
+    "carrier": 43,
+    "offShip": 2,
+    "q": 0,
+    "parent": null,
+    "join": null,
+    "roads": true
+   },
+   {
+    "id": 48,
+    "name": "LCU",
+    "units": [
+     {
+      "type": "lcu",
+      "n": 4
+     }
+    ],
+    "route": [
+     {
+      "e": 620714,
+      "n": 2351533,
+      "form": "line",
+      "w": 614,
+      "ang": -2.247226528133725
+     },
+     {
+      "e": 621645,
+      "n": 2352230,
+      "form": "line",
+      "w": 450
+     },
+     {
+      "e": 622086,
+      "n": 2352366,
+      "w": 426,
+      "ang": -3.0182351025130156
+     }
+    ],
+    "start": 0,
+    "land": 0,
+    "water": 12,
+    "gap": 150,
+    "carrier": null,
+    "offload": 30,
+    "parent": null,
+    "join": null,
+    "roads": true
+   },
+   {
+    "id": 49,
+    "name": "ZBD",
+    "units": [
+     {
+      "type": "zbd",
+      "n": 14
+     }
+    ],
+    "route": [
+     {
+      "e": 620763,
+      "n": 2351596,
+      "form": "line",
+      "w": 661,
+      "ang": -2.4404856341683905
+     },
+     {
+      "e": 621586,
+      "n": 2352248
+     },
+     {
+      "e": 622202,
+      "n": 2352232,
+      "w": 571,
+      "ang": -2.9111367645870296,
+      "hold": 900
+     },
+     {
+      "e": 622691,
+      "n": 2353830,
+      "w": 867,
+      "ang": -2.283653693481367
+     }
+    ],
+    "start": 0,
+    "land": 10,
+    "water": 16,
+    "gap": 50,
+    "carrier": null,
+    "parent": null,
+    "join": null,
+    "roads": true
+   }
+  ]
+ },
+ "units": [
+  {
+   "type": "m777",
+   "e": 621178,
+   "n": 2357036,
+   "alt": null
+  }
+ ],
+ "lps": [
+  {
+   "fam": "altius",
+   "name": "Altius",
+   "e": 623645,
+   "n": 2357348
+  },
+  {
+   "fam": "switchblade",
+   "name": "Switchblade",
+   "e": 620528,
+   "n": 2357346
+  },
+  {
+   "fam": "lucas",
+   "name": "LUCAS",
+   "e": 627893,
+   "n": 2372326
+  }
+ ],
+ "ops": [
+  {
+   "name": "OP Volcano",
+   "note": "overlooks some beach looking west",
+   "e": 623282,
+   "n": 2351454,
+   "h": 217.5
+  },
+  {
+   "name": "OP little volcano",
+   "note": "",
+   "e": 619459.5,
+   "n": 2356988.4,
+   "h": 133.6
+  },
+  {
+   "name": "OP Harbor",
+   "note": "on a roof above the harbour, at its southwest edge, overlooking the piers",
+   "e": 617968.5,
+   "n": 2356425.4,
+   "h": 2.7
+  },
+  {
+   "name": "Beach camera",
+   "note": "pan and zoom camera at the southwest corner of a roof, the corner nearest the beach; starts looking out to sea",
+   "e": 620480.3,
+   "n": 2353791.7,
+   "h": 1.6,
+   "kind": "camera",
+   "look": 3750
+  },
+  {
+   "name": "OP Hill",
+   "note": "overlooks city",
+   "e": 624477,
+   "n": 2356123.8,
+   "h": 279.3
+  },
+  {
+   "name": "OP Jungle Hill",
+   "note": "overlooks city near OP Hill",
+   "e": 623298.4,
+   "n": 2355737.3,
+   "h": 136.5
+  },
+  {
+   "name": "OP Mountain House",
+   "note": "overlooks city",
+   "e": 621878.1,
+   "n": 2356920.4,
+   "h": 198.6
+  }
+ ]
+}
