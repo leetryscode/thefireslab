@@ -523,7 +523,7 @@ a.tb-name:hover { color: var(--brass); }
 
 /* Entry precedes the loading screen; the guided tour owns its viewport. */
 body.choosing > :not(#welcome),
-body.coast-demo > :not(#view):not(#coast-tour):not(#loading):not(#gl-lost):not(#topbar):not(#obsbar):not(#br-dock):not(.readout):not(#labels):not(#symlabels):not(#oplabels):not(#reticle) { display: none !important; }
+body.coast-demo > :not(#view):not(#coast-tour):not(#loading):not(#gl-lost):not(#topbar):not(#obsbar):not(#br-dock):not(.readout):not(#labels):not(#symlabels):not(#oplabels):not(#reticle):not(#w-fires):not(#coast-radio) { display: none !important; }
 body.coast-demo #obsbar { z-index: 21; }
 body.coast-demo #labels, body.coast-demo #symlabels, body.coast-demo #oplabels { z-index: 9; }
 body.coast-demo #reticle { z-index: 7; }
@@ -540,6 +540,20 @@ body.coast-demo .coast-strip { bottom: max(52px, calc(env(safe-area-inset-bottom
 #coast-title { padding: 0 6px; font: 600 17px var(--font-head); }
 .coast-glass { position: absolute; inset: 0; pointer-events: none; opacity: var(--glass, 0);
   background: radial-gradient(circle closest-side, transparent 89%, #070907 90%); }
+.coast-box { position: fixed; left: 50%; top: 42%; transform: translate(-50%, -50%); z-index: 24;
+  width: min(640px, calc(100% - 32px)); box-sizing: border-box; padding: 22px 26px;
+  background: #151e19; border: 1px solid #657167; border-radius: 8px; color: var(--ink);
+  font: 600 22px/1.45 var(--font-head); letter-spacing: .02em; box-shadow: 0 10px 32px rgba(0,0,0,.45); }
+.coast-box[hidden] { display: none; }
+.coast-box p { margin: 0 0 12px; }
+.coast-box p:last-child { margin: 0; }
+body.coast-demo #w-fires { z-index: 22; }
+body.coast-demo.coast-fires #w-fires input,
+body.coast-demo.coast-fires #w-fires select,
+body.coast-demo.coast-fires #w-fires button:not(#fm-fire),
+body.coast-demo.coast-fires #w-fires .win-h { pointer-events: none; }
+body.coast-demo #fm-fire.demo-cue { outline: 2px solid var(--brass); outline-offset: 3px;
+  background: #c8402c; color: #fff; box-shadow: 0 0 0 4px rgba(214, 178, 90, .35); }
 .coast-marker { position: absolute; transform: translate(-50%, -100%); color: white; font: 600 15px var(--font-head);
   background: #1b2923; border-bottom: 3px solid var(--brass); border-radius: 4px; padding: 4px 8px; pointer-events: none; }
 @media (max-width: 620px) {

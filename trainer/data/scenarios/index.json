@@ -1,6 +1,7 @@
 {
  "scenarios": [
   { "name": "Amphibious Assault", "file": "amphibious-assault-10-nov.json" },
-  { "name": "Beachhead Established", "file": "beachhead-established-nov-21.json" }
+  { "name": "Beachhead Established", "file": "beachhead-established-nov-21.json" },
+  { "name": "OP Demo Scenario", "file": "op-demo.json" }
  ]
 }

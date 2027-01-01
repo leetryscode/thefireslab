@@ -4,6 +4,7 @@
   const { STUDENT, NET, NET_CS, NET_CODE, WELCOME } = window.trainerEntry;
   const mode = await WELCOME.choice;
   const demo = mode === 'demo';
+  let tourActive = demo;
   // After the mode choice, lock the viewport until the builders and first frames are ready.
   const BOOT = (() => {
     const box = document.getElementById('loading'), log = document.getElementById('bt-log');
@@ -1009,7 +1010,7 @@ vec3 gradeGround(vec3 base, vec3 lit){
   const navTyping = () => { const a = document.activeElement; return !!a && /INPUT|SELECT|TEXTAREA/.test(a.tagName); };
   addEventListener('keydown', e => {
     navShift = e.shiftKey;
-    if (demo || obs || navTyping() || e.ctrlKey || e.metaKey || e.altKey || !NAV_CODES.has(e.code)) return;
+    if (tourActive || obs || navTyping() || e.ctrlKey || e.metaKey || e.altKey || !NAV_CODES.has(e.code)) return;
     navKeys.add(e.code); e.preventDefault();
   });
   addEventListener('keyup', e => { navShift = e.shiftKey; navKeys.delete(e.code); });
@@ -1031,7 +1032,7 @@ vec3 gradeGround(vec3 base, vec3 lit){
   const retPos = new THREE.Vector3();
   canvas.addEventListener('pointerdown', e => {
     rotDrag = null;
-    if (demo || obs || !controls.enabled || !controls.enableRotate) return;
+    if (tourActive || obs || !controls.enabled || !controls.enableRotate) return;
     let rot;
     if (e.pointerType === 'touch') rot = e.isPrimary && controls.touches.ONE === THREE.TOUCH.ROTATE;
     else {                              // OrbitControls swaps rotate and pan when Ctrl, Shift or Cmd is held
@@ -2618,7 +2619,7 @@ void main(){
     const step = camOP ? THREE.MathUtils.degToRad(camFov) * 0.05 : binos ? 0.004 : 0.04;
     const arrow = /^Arrow(Up|Down|Left|Right)$/.test(e.key);
     if ((e.key === 'b' || e.key === 'B') && !camOP) { binos = !binos; setFov(); }
-    else if (e.key === 'Escape') leaveObserver();
+    else if (e.key === 'Escape') { if (!tourActive) leaveObserver(); }
     else if (camOP && (e.key === '+' || e.key === '=')) camZoom(1 / 1.25);
     else if (camOP && e.key === '-') camZoom(1.25);
     else if (arrow && !camOP && !e.shiftKey) walk.keys.add(e.key);       // walk while held (obsTick)
@@ -3520,7 +3521,7 @@ void main(){
     drawUnits();
     return { tick, linkUAS(api) { UL = api; }, lpsChanged: drawUnits, onImpact: f => impactFns.push(f), onExaggeration() { for (const u of units) placeSprite(u); }, blast(e, n, size, y, kind) { burst({ e, n, y, t: simT }, { t: { burst: size }, kind }); }, netShot, log, setUnits, debug: { QF, quicks, quickFire, tick, unitList, units, get speed() { return speed; }, set speed(v) { speed = Math.max(0, +v || 0); }, missions, fx, parseGrid, toGrid, addUnit, TYPES, BAL, maskRound, syncAngle, unitGroup, arcGroup, fxGroup, get simT() { return simT; }, set simT(v) { simT = Math.max(0, +v || 0); } } };
   })();
-  window.__fires = FIRES.debug; window.__view = { camera, controls, toLocal, heightAt, renderer, scene }; window.__firesHook = () => { FIRES.onExaggeration(); if (typeof OPFOR !== 'undefined') OPFOR.onExaggeration(); };
+  window.__fires = FIRES.debug; window.__view = { camera, controls, toLocal, heightAt, renderer, scene, get obs() { return obs; } }; window.__firesHook = () => { FIRES.onExaggeration(); if (typeof OPFOR !== 'undefined') OPFOR.onExaggeration(); };
   // Optional instructor free-camera bookmarks. Never move an observer or feed.
   if (mode === 'solo') {
     const tour = new URLSearchParams(location.search).get('tour');
@@ -7703,11 +7704,62 @@ void main(){
   let coastTour = null;
   if (demo) {
     controls.enabled = false;
-    const { startTour } = await import('./coast-demo.mjs?v=op-binos-1');
+    const { startTour } = await import('./coast-demo.mjs?v=op-return-2');
+    const firesWin = document.getElementById('w-fires');
+    if (firesWin) firesWin.hidden = true;
     const mount = SKETCH.ops.find(o => o.name === 'OP Volcano');
     if (!mount) return BOOT.error('friendly', new Error('OP Volcano missing'));
     const hill = toLocal(mount.e, mount.n);
-    coastTour = startTour(camera, hill, heightAt);
+    function aimObserverAt(target) {
+      const dx = target.x - camera.position.x, dy = target.y - camera.position.y, dz = target.z - camera.position.z;
+      yaw = Math.atan2(dx, -dz);
+      pitch = Math.max(-1.3, Math.min(1.3, Math.atan2(dy, Math.hypot(dx, dz) || 1)));
+      applyLook();
+    }
+    function hideDemoArc(hide) {
+      if (window.__fires) window.__fires.arcGroup.visible = !hide;
+    }
+    coastTour = startTour(camera, hill, heightAt, {
+      enterOP(aim) {
+        enterObserver(mount);
+        if (aim) aimObserverAt(aim);
+        hideDemoArc(true);
+      },
+      leaveOP() {
+        if (obs) leaveObserver();
+        controls.enabled = false;
+        camera.near = 0.5; camera.updateProjectionMatrix();
+        hideDemoArc(false);
+      },
+      onExplore(state) {
+        tourActive = false;
+        coastTour = null;
+        window.__coastTour = null;
+        const keepOP = !!(state && state.keepOP);
+        if (keepOP) {
+          controls.enabled = false;
+          groups.grid.visible = false;
+          groups.sketch.visible = false;
+          if (window.__fires) {
+            window.__fires.unitGroup.visible = false;
+            window.__fires.arcGroup.visible = false;
+          }
+          document.getElementById('obsbar').hidden = false;
+          quadUI();
+        } else {
+          if (state && state.aim) controls.target.copy(state.aim);
+          camera.lookAt(controls.target);
+          controls.enabled = true;
+          controls.update();
+          groups.grid.visible = true;
+        }
+        document.body.classList.remove('coast-demo', 'coast-binos', 'coast-fires');
+        document.getElementById('topbar').inert = false;
+        document.getElementById('br-dock').inert = false;
+        const quad = document.getElementById('quad-go'); if (quad) quad.disabled = false;
+        const reticleEl = document.getElementById('reticle'); if (reticleEl) reticleEl.hidden = true;
+      }
+    });
     window.__coastTour = coastTour;
     BOOT.after(coastTour.show);
   }

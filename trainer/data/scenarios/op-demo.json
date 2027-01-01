@@ -1,7 +1,7 @@
 {
  "format": "fist-scenario",
  "version": 1,
- "name": "OP Demo Scenario",
+ "name": "OP Demo Scenario v1.4",
  "opfor": {
   "nextId": 50,
   "groups": [
@@ -145,7 +145,7 @@
     "water": 18,
     "gap": 150,
     "carrier": null,
-    "offload": 30,
+    "offload": 1,
     "parent": null,
     "join": null,
     "roads": true
@@ -245,12 +245,12 @@
       "n": 2352216
      },
      {
-      "e": 622457,
-      "n": 2352251
+      "e": 622361,
+      "n": 2352100
      },
      {
-      "e": 622469,
-      "n": 2352065
+      "e": 622526,
+      "n": 2352021
      }
     ],
     "start": 0,
@@ -399,8 +399,8 @@
  "units": [
   {
    "type": "m777",
-   "e": 621178,
-   "n": 2357036,
+   "e": 624927,
+   "n": 2355786,
    "alt": null
   }
  ],
